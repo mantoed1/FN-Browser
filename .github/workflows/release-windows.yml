@@ -26,16 +26,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: '22'
+          package-manager-cache: false
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: TypeScript lint
         run: npm run lint
@@ -52,7 +57,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Resolve version metadata
         id: meta
@@ -74,14 +79,19 @@ jobs:
           echo "msi_version=$msiVersion" >> $env:GITHUB_OUTPUT
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: '22'
+          package-manager-cache: false
 
       - name: Build web frontend bundle
+        shell: pwsh
         run: |
-          npm ci
+          if (Test-Path package-lock.json) {
+            npm ci
+          } else {
+            npm install --no-audit --no-fund
+          }
           npm run build
 
       - name: Setup .NET 8 SDK
@@ -122,9 +132,9 @@ jobs:
           }
           & $iscc `
             "/DAppVersion=${{ steps.meta.outputs.version }}" `
-            "/DPublishDir=$PWD\publish" `
-            "/DOutputDir=$PWD\dist-release" `
-            "/DBootstrapperPath=$PWD\bootstrapper\MicrosoftEdgeWebview2Setup.exe" `
+            "/DPublishDir=$($PWD.Path)\publish" `
+            "/DOutputDir=$($PWD.Path)\dist-release" `
+            "/DBootstrapperPath=$($PWD.Path)\bootstrapper\MicrosoftEdgeWebview2Setup.exe" `
             "windows\installer\FNBrowser.iss"
 
       - name: Install WiX Toolset v5 & Build .msi Installer
@@ -135,7 +145,7 @@ jobs:
           wix build windows\installer\Package.wxs `
             -arch x64 `
             -d "AppVersion=${{ steps.meta.outputs.msi_version }}" `
-            -d "PublishDir=$PWD\publish" `
+            -d "PublishDir=$($PWD.Path)\publish" `
             -o "dist-release\FNBrowserSetup-${{ steps.meta.outputs.version }}-x64.msi"
 
       - name: List generated installers
