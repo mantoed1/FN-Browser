@@ -86,13 +86,14 @@ jobs:
       - name: Add Windows SDK (rc.exe) to PATH
         shell: pwsh
         run: |
-          $rcExe = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter rc.exe -ErrorAction SilentlyContinue |
+          $rcItem = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter rc.exe -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '\\x64\\' } |
             Sort-Object FullName -Descending |
-            Select-Object -First 1 -ExpandProperty DirectoryName
-          if ($rcExe) {
-            echo $rcExe >> $env:GITHUB_PATH
-            Write-Host "Added Windows SDK rc.exe directory: $rcExe"
+            Select-Object -First 1
+          if ($rcItem) {
+            echo $rcItem.DirectoryName >> $env:GITHUB_PATH
+            echo "RC_PATH=$($rcItem.FullName)" >> $env:GITHUB_ENV
+            Write-Host "Added Windows SDK rc.exe: $($rcItem.FullName)"
           } else {
             Write-Warning "rc.exe not found under Windows Kits 10"
           }

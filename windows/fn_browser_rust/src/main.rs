@@ -13,7 +13,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
+use wry::{PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 use crate::chrome_ui::{
     render_chrome_shell_html, render_overlay_panel_html, ChromeShellState, UiTabDto,
@@ -204,13 +204,13 @@ impl AppState {
         let mut builder = if incognito {
             WebViewBuilder::new().with_incognito(true)
         } else {
-            WebViewBuilder::new_with_web_context(&mut self.web_context)
+            WebViewBuilder::with_web_context(&mut self.web_context)
         };
 
         builder = builder
             .with_bounds(content_rect)
             .with_url(resolved.as_str())
-            .with_initialization_script(init_script)
+            .with_initialization_script(init_script.as_str())
             .with_document_title_changed_handler(move |title| {
                 let _ = proxy_title.send_event(UserEvent::TitleChanged { tab_id, title });
             })
@@ -229,12 +229,12 @@ impl AppState {
                 }
                 true
             })
-            .with_new_window_req_handler(move |req_url, _features| {
+            .with_new_window_req_handler(move |req_url| {
                 let _ = proxy_win.send_event(UserEvent::NewTabRequested {
                     url: req_url,
                     incognito,
                 });
-                NewWindowResponse::Deny
+                false
             });
 
         if let Ok(webview) = builder.build_as_child(&self.window) {

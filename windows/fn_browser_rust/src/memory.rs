@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "windows")]
 use std::mem::size_of;
 #[cfg(target_os = "windows")]
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_3};
 #[cfg(target_os = "windows")]
 use webview2_com::TrySuspendCompletedHandler;
 #[cfg(target_os = "windows")]
@@ -24,7 +24,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_VM_READ,
 };
 #[cfg(target_os = "windows")]
-use wry::WebViewExtWindows;
+use wry::{MemoryUsageLevel, WebViewExtWindows};
 
 #[cfg(target_os = "windows")]
 fn collect_process_tree_pids() -> Vec<u32> {
@@ -121,12 +121,20 @@ pub fn trim_process_tree_memory() {
 pub fn trim_process_tree_memory() {}
 
 #[cfg(target_os = "windows")]
+fn core_webview2(webview: &wry::WebView) -> Option<ICoreWebView2> {
+    let controller = webview.controller();
+    unsafe { controller.CoreWebView2().ok() }
+}
+
+#[cfg(target_os = "windows")]
 pub fn try_suspend_webview(webview: &wry::WebView) {
-    let core = webview.webview();
-    if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
-        let handler = TrySuspendCompletedHandler::create(Box::new(|_hr, _ok| Ok(())));
-        unsafe {
-            let _ = wv3.TrySuspend(&handler);
+    let _ = webview.set_memory_usage_level(MemoryUsageLevel::Low);
+    if let Some(core) = core_webview2(webview) {
+        if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+            let handler = TrySuspendCompletedHandler::create(Box::new(|_hr, _ok| Ok(())));
+            unsafe {
+                let _ = wv3.TrySuspend(&handler);
+            }
         }
     }
 }
@@ -136,10 +144,12 @@ pub fn try_suspend_webview(_webview: &wry::WebView) {}
 
 #[cfg(target_os = "windows")]
 pub fn resume_webview(webview: &wry::WebView) {
-    let core = webview.webview();
-    if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
-        unsafe {
-            let _ = wv3.Resume();
+    let _ = webview.set_memory_usage_level(MemoryUsageLevel::Normal);
+    if let Some(core) = core_webview2(webview) {
+        if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+            unsafe {
+                let _ = wv3.Resume();
+            }
         }
     }
 }
@@ -149,9 +159,10 @@ pub fn resume_webview(_webview: &wry::WebView) {}
 
 #[cfg(target_os = "windows")]
 pub fn go_back_webview(webview: &wry::WebView) {
-    let core = webview.webview();
-    unsafe {
-        let _ = core.GoBack();
+    if let Some(core) = core_webview2(webview) {
+        unsafe {
+            let _ = core.GoBack();
+        }
     }
 }
 
@@ -162,9 +173,10 @@ pub fn go_back_webview(webview: &wry::WebView) {
 
 #[cfg(target_os = "windows")]
 pub fn go_forward_webview(webview: &wry::WebView) {
-    let core = webview.webview();
-    unsafe {
-        let _ = core.GoForward();
+    if let Some(core) = core_webview2(webview) {
+        unsafe {
+            let _ = core.GoForward();
+        }
     }
 }
 
@@ -175,9 +187,10 @@ pub fn go_forward_webview(webview: &wry::WebView) {
 
 #[cfg(target_os = "windows")]
 pub fn reload_webview(webview: &wry::WebView) {
-    let core = webview.webview();
-    unsafe {
-        let _ = core.Reload();
+    if let Some(core) = core_webview2(webview) {
+        unsafe {
+            let _ = core.Reload();
+        }
     }
 }
 
