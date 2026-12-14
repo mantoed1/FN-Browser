@@ -1,0 +1,6 @@
+{
+  "name": "FN Browser",
+  "description": "Peramban web Windows ringan berbasis WebView2 untuk laptop Intel Celeron dan RAM 4GB dengan Tab Hibernation, Ad-Blocker ringan, dan optimasi pemutaran YouTube H.264.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

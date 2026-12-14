@@ -1,0 +1,38 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="FN Browser"
+    Manufacturer="FN Browser"
+    Version="$(var.AppVersion)"
+    UpgradeCode="7E94D5D1-2B8F-4A42-9C7A-1F82A6A0F101"
+    Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="Versi FN Browser yang lebih baru sudah terpasang di perangkat ini." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="FN Browser" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="MainComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="B82E4B56-4D7A-4F6D-8B90-6C91F2E4D110">
+        <File Id="FNBrowserExe" Source="$(var.PublishDir)\FNBrowser.exe" KeyPath="yes">
+          <Shortcut
+            Id="StartMenuShortcut"
+            Directory="ProgramMenuFolder"
+            Name="FN Browser"
+            WorkingDirectory="INSTALLFOLDER"
+            Advertise="yes" />
+        </File>
+      </Component>
+
+      <Files Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\FNBrowser.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Feature Id="ProductFeature" Title="FN Browser" Level="1">
+      <ComponentGroupRef Id="MainComponents" />
+    </Feature>
+  </Package>
+</Wix>
