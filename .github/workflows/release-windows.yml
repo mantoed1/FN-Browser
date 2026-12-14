@@ -129,7 +129,30 @@ jobs:
             -arch x64 `
             -d "AppVersion=${{ steps.meta.outputs.msi_version }}" `
             -d "PublishDir=$($PWD.Path)\publish" `
+            -d "InstallerDir=$($PWD.Path)\windows\installer" `
             -o "dist-release\FNBrowserSetup-${{ steps.meta.outputs.version }}-x64.msi"
+
+      - name: Sign Binary & Installers (Authenticode SHA-256, if PFX Secret is configured)
+        if: env.HAS_SIGN_CERT == 'true'
+        env:
+          HAS_SIGN_CERT: ${{ secrets.WINDOWS_PFX_BASE64 != '' }}
+          PFX_B64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        shell: pwsh
+        run: |
+          $pfxPath = "$env:RUNNER_TEMP\fnbrowser-sign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if ($signtool) {
+            $targets = @("publish\FNBrowser.exe") + (Get-ChildItem dist-release\* -Include *.exe,*.msi | ForEach-Object { $_.FullName })
+            foreach ($file in $targets) {
+              & $signtool sign /f $pfxPath /p $env:PFX_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file
+            }
+          }
+          Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
 
       - name: List generated installers
         shell: pwsh

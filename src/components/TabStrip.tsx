@@ -265,6 +265,11 @@ export function TabStrip({
         )}
 
         <div className="hidden md:flex items-center gap-1.5 pl-1 pr-0.5">
+          <img
+            src="/fn-browser-icon.png"
+            alt=""
+            className="w-4 h-4 rounded-full shrink-0"
+          />
           <span className="font-display font-semibold text-[11px] tracking-tight text-[#444746] dark:text-[#9aa0a6] whitespace-nowrap">
             FN Browser
           </span>

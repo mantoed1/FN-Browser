@@ -519,6 +519,11 @@ fn configure_webview2_flags(settings: &BrowserSettings) {
     }
 }
 
+fn load_window_icon() -> Option<tao::window::Icon> {
+    let bytes = include_bytes!("../assets/icon_64.rgba");
+    tao::window::Icon::from_rgba(bytes.to_vec(), 64, 64).ok()
+}
+
 fn main() {
     let storage = Storage::open_default().expect("gagal membuka SQLite FN Browser");
     let settings = storage.load_settings();
@@ -527,10 +532,14 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
-        .with_title("FN Browser — Google Chrome Lite Engine (Rust)")
+    let mut window_builder = WindowBuilder::new()
+        .with_title("FN Browser")
         .with_inner_size(LogicalSize::new(1320.0, 840.0))
-        .with_min_inner_size(LogicalSize::new(920.0, 600.0))
+        .with_min_inner_size(LogicalSize::new(920.0, 600.0));
+    if let Some(icon) = load_window_icon() {
+        window_builder = window_builder.with_window_icon(Some(icon));
+    }
+    let window = window_builder
         .build(&event_loop)
         .expect("gagal membuat jendela utama");
 

@@ -91,16 +91,23 @@ export function ArchitecturePage() {
   return (
     <div className="max-w-5xl mx-auto px-6 py-8 space-y-10">
       {/* Header */}
-      <header className="space-y-2 border-b border-slate-200 dark:border-slate-800 pb-6">
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Product Requirements Document · Arsitektur Teknis Windows Native
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
-          Spesifikasi &amp; Anggaran Memori FN Browser
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
-          Dirancang khusus untuk laptop berspesifikasi rendah (Intel Celeron + RAM 4GB) dengan arsitektur WebView2 berbagi sistem, manajemen tidur tab agresif, serta akselerasi video perangkat keras H.264/VP9.
-        </p>
+      <header className="flex flex-wrap items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
+        <img
+          src="/fn-browser-icon.png"
+          alt="Ikon FN Browser"
+          className="w-14 h-14 rounded-full shrink-0"
+        />
+        <div className="space-y-1.5 flex-1 min-w-[240px]">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Arsitektur Teknis Windows Native · Rust + Edge WebView2
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
+            Spesifikasi &amp; Anggaran Memori FN Browser
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
+            Dirancang khusus untuk laptop Intel Celeron &amp; RAM 4GB dengan binary Rust native, mesin rendering Chromium WebView2 berbagi sistem, manajemen tidur tab agresif, serta standar kompatibilitas setara Google Chrome.
+          </p>
+        </div>
       </header>
 
       {/* Interactive 4GB RAM Budget Calculator */}
@@ -302,6 +309,39 @@ export function ArchitecturePage() {
             </p>
             <p className="text-xs text-slate-600 dark:text-slate-300">
               Mitigasi: Menggunakan metode standar MediaCapabilities API override di level Preload Script WebView2 yang tidak bergantung pada struktur DOM/HTML halaman YouTube.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Standards & Windows Certification Alignment */}
+      <section className="space-y-3">
+        <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+          05. Kepatuhan Standar &amp; Sertifikasi Setara Google Chrome
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Standar Web &amp; Multimedia
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Menggunakan runtime Chromium Evergreen (Blink/V8) dengan dukungan penuh HTML5, CSS3, ES2024, WebAssembly, WebGL2, dan akselerasi video GPU DXVA2/D3D11.
+            </p>
+          </div>
+          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Keamanan &amp; Isolasi Proses
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Isolasi renderer per-situs, proteksi TLS 1.3, profil penyamaran InPrivate tanpa jejak disk, serta penyaringan host iklan/pelacak sebelum dimuat.
+            </p>
+          </div>
+          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Kepatuhan Binary &amp; Installer Windows
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Dilengkapi manifes PerMonitorV2 DPI, UAC asInvoker, Windows 10/11 Compatibility GUIDs, ikon multi-resolusi, PE VersionInfo, serta pipeline tanda tangan digital Authenticode SHA-256.
             </p>
           </div>
         </div>

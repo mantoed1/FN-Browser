@@ -9,6 +9,9 @@
     <MajorUpgrade DowngradeErrorMessage="Versi FN Browser yang lebih baru sudah terpasang di perangkat ini." />
     <MediaTemplate EmbedCab="yes" />
 
+    <Icon Id="FNBrowserIcon.ico" SourceFile="$(var.InstallerDir)\fn_browser.ico" />
+    <Property Id="ARPPRODUCTICON" Value="FNBrowserIcon.ico" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="FN Browser" />
     </StandardDirectory>
@@ -22,6 +25,7 @@
             Directory="ProgramMenuFolder"
             Name="FN Browser"
             WorkingDirectory="INSTALLFOLDER"
+            Icon="FNBrowserIcon.ico"
             Advertise="yes" />
         </File>
       </Component>
