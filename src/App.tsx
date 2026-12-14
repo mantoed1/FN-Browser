@@ -32,6 +32,7 @@ import { DownloadManagerPopover } from './components/DownloadManagerPopover';
 import { PipFloatingWindow } from './components/PipFloatingWindow';
 import { HomePage } from './components/pages/HomePage';
 import { YouTubePage } from './components/pages/YouTubePage';
+import { WebPageView } from './components/pages/WebPageView';
 import { NewsPage } from './components/pages/NewsPage';
 import { DocsPage } from './components/pages/DocsPage';
 import { LibraryPage } from './components/pages/LibraryPage';
@@ -94,6 +95,7 @@ export default function App() {
   const [downloads, setDownloads] = useState<DownloadItem[]>(INITIAL_DOWNLOADS);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [boostFeedback, setBoostFeedback] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const [ytState, setYtState] = useState<YouTubeSimState>({
     isPlaying: true,
@@ -103,6 +105,9 @@ export default function App() {
     pipPaused: false,
     currentTimeSec: 42,
     durationSec: 261,
+    activeVideoId: 'aqz-KE-bpKQ',
+    activeVideoTitle: 'Big Buck Bunny 60fps 4K / 1080p — Uji Pemutaran Hardware H.264',
+    activeVideoChannel: 'Blender Foundation',
   });
 
   // Sync Tailwind dark mode class on documentElement
@@ -222,9 +227,9 @@ export default function App() {
 
   const handleNewTab = useCallback(() => {
     const tab = createTabFromEntry({
-      url: 'fn://home',
+      url: 'https://www.google.com',
       route: 'home',
-      title: 'Beranda FN',
+      title: 'Google',
     });
     setTabs((prev) => [...prev, tab]);
     setActiveTabId(tab.id);
@@ -275,6 +280,51 @@ export default function App() {
   const handleNavigate = useCallback(
     (rawInput: string) => {
       const entry = resolveOmniboxInput(rawInput, settings.searchEngine);
+      if (entry.youtubeVideoId) {
+        setYtState((prev) => ({
+          ...prev,
+          activeVideoId: entry.youtubeVideoId!,
+          activeVideoTitle: 'Video YouTube',
+          activeVideoChannel: 'YouTube',
+        }));
+      }
+      setTabs((prev) => navigateTab(prev, activeTab.id, entry));
+      setHistory((prev) => recordHistory(prev, entry, isIncognito));
+    },
+    [activeTab.id, isIncognito, settings.searchEngine]
+  );
+
+  // Receive link navigation clicks from proxied /api/browse pages inside iframe
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin && event.origin !== 'null') return;
+      const data = event.data as { type?: string; url?: string } | null;
+      if (
+        data &&
+        data.type === 'fn-navigate' &&
+        typeof data.url === 'string' &&
+        (data.url.startsWith('http://') || data.url.startsWith('https://'))
+      ) {
+        handleNavigate(data.url);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [handleNavigate]);
+
+  const handleSelectYouTubeVideo = useCallback(
+    (video: { videoId: string; title: string; channel: string }) => {
+      setYtState((prev) => ({
+        ...prev,
+        activeVideoId: video.videoId,
+        activeVideoTitle: video.title,
+        activeVideoChannel: video.channel,
+      }));
+      const entry = resolveOmniboxInput(
+        `https://www.youtube.com/watch?v=${video.videoId}`,
+        settings.searchEngine
+      );
+      entry.title = `${video.title} — YouTube`;
       setTabs((prev) => navigateTab(prev, activeTab.id, entry));
       setHistory((prev) => recordHistory(prev, entry, isIncognito));
     },
@@ -291,6 +341,7 @@ export default function App() {
 
   const handleReload = useCallback(() => {
     const now = Date.now();
+    setReloadNonce((n) => n + 1);
     setTabs((prev) =>
       prev.map((t) =>
         t.id === activeTab.id ? { ...t, isSleeping: false, lastActiveAt: now } : t
@@ -375,14 +426,15 @@ export default function App() {
       handleSelectTab(ytTab.id);
     } else {
       const created = createTabFromEntry({
-        url: 'https://youtube.com/watch?v=celeron-test',
+        url: `https://www.youtube.com/watch?v=${ytState.activeVideoId}`,
         route: 'youtube',
-        title: 'YouTube — Uji 1080p 60fps',
+        title: 'YouTube',
+        youtubeVideoId: ytState.activeVideoId,
       });
       setTabs((prev) => [...prev, created]);
       setActiveTabId(created.id);
     }
-  }, [handleSelectTab, tabs]);
+  }, [handleSelectTab, tabs, ytState.activeVideoId]);
 
   const showFloatingPip = ytState.pipActive && activeTab.route !== 'youtube';
 
@@ -416,6 +468,7 @@ export default function App() {
           onForward={handleForward}
           onReload={handleReload}
           onHome={() => handleNavigate('fn://home')}
+          onNewTab={handleNewTab}
           onNavigateOmnibox={handleNavigate}
           onToggleSearchEngine={() =>
             handleUpdateSettings({
@@ -472,10 +525,21 @@ export default function App() {
 
         {activeTab.route === 'youtube' && (
           <YouTubePage
+            activeTab={activeTab}
             settings={settings}
             ytState={ytState}
             onUpdateYtState={handleUpdateYtState}
             onUpdateSettings={handleUpdateSettings}
+            onSelectVideo={handleSelectYouTubeVideo}
+          />
+        )}
+
+        {activeTab.route === 'web' && (
+          <WebPageView
+            activeTab={activeTab}
+            settings={settings}
+            reloadNonce={reloadNonce}
+            onReload={handleReload}
           />
         )}
 
@@ -528,7 +592,6 @@ export default function App() {
           ytState={ytState}
           effectiveCodec={ytMetrics.effectiveCodec}
           cpuPercent={ytMetrics.cpuPercent}
-          onTogglePause={() => handleUpdateYtState({ pipPaused: !ytState.pipPaused })}
           onReturnToTab={handleReturnToYouTubeTab}
           onClosePip={() => handleUpdateYtState({ pipActive: false, pipPaused: false })}
         />

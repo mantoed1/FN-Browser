@@ -9,6 +9,7 @@ import {
   computeSystemTelemetry,
   createInitialTabs,
   createTabFromEntry,
+  extractYouTubeVideoId,
   hibernateInactiveTabs,
   navigateTab,
   recordHistory,
@@ -26,11 +27,80 @@ const defaultYt: YouTubeSimState = {
   pipPaused: false,
   currentTimeSec: 42,
   durationSec: 261,
+  activeVideoId: 'aqz-KE-bpKQ',
+  activeVideoTitle: 'Big Buck Bunny 60fps',
+  activeVideoChannel: 'Blender Foundation',
 };
 
-test('resolveOmniboxInput routes internal URLs, test sites, and search engines accurately', () => {
-  assert.equal(resolveOmniboxInput('', 'google').route, 'home');
-  assert.equal(resolveOmniboxInput('youtube.com/watch?v=123', 'google').route, 'youtube');
+function createMultiTabFixture(now = 1_000_000) {
+  return [
+    createTabFromEntry(
+      { url: 'https://www.google.com', route: 'home', title: 'Google' },
+      { id: 'tab-home', isPinned: true, isSleeping: false, now }
+    ),
+    createTabFromEntry(
+      {
+        url: 'https://youtube.com/watch?v=celeron-test',
+        route: 'youtube',
+        title: 'YouTube — Uji 1080p 60fps',
+      },
+      { id: 'tab-yt', isPinned: false, isSleeping: false, now: now - 45_000 }
+    ),
+    createTabFromEntry(
+      {
+        url: 'https://berita-harian.id/ekonomi-digital',
+        route: 'news',
+        title: 'Berita Harian — Uji Ad-Blocker',
+      },
+      { id: 'tab-news', isPinned: false, isSleeping: false, now: now - 120_000 }
+    ),
+    createTabFromEntry(
+      {
+        url: 'https://docs.fn/laporan-kerja',
+        route: 'docs',
+        title: 'FN Docs — Laporan Kerja Q4',
+      },
+      { id: 'tab-docs', isPinned: false, isSleeping: true, now: now - 240_000 }
+    ),
+    createTabFromEntry(
+      {
+        url: 'fn://architecture',
+        route: 'architecture',
+        title: 'Arsitektur & PRD',
+      },
+      { id: 'tab-arch', isPinned: false, isSleeping: false, now: now - 60_000 }
+    ),
+  ];
+}
+
+test('createInitialTabs opens a single clean Google tab under 180 MB RAM', () => {
+  const initial = createInitialTabs();
+  assert.equal(initial.length, 1);
+  assert.equal(initial[0].url, 'https://www.google.com');
+  assert.equal(initial[0].title, 'Google');
+
+  const telemetry = computeSystemTelemetry(initial, DEFAULT_SETTINGS, defaultYt, false);
+  assert.ok(telemetry.totalRamMb <= 180, `Expected <= 180 MB, got ${telemetry.totalRamMb}`);
+  assert.equal(telemetry.withinIdleTarget, true);
+});
+
+test('resolveOmniboxInput routes Google, YouTube, public URLs, and search engines accurately', () => {
+  assert.equal(resolveOmniboxInput('', 'google').url, 'https://www.google.com');
+  assert.equal(resolveOmniboxInput('google.com', 'google').url, 'https://www.google.com');
+
+  const ytHome = resolveOmniboxInput('youtube.com', 'google');
+  assert.equal(ytHome.route, 'youtube');
+  assert.equal(ytHome.url, 'https://www.youtube.com');
+
+  const ytWatch = resolveOmniboxInput('https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'google');
+  assert.equal(ytWatch.route, 'youtube');
+  assert.equal(ytWatch.youtubeVideoId, 'aqz-KE-bpKQ');
+  assert.equal(extractYouTubeVideoId('https://youtu.be/jfKfPfyJRdk'), 'jfKfPfyJRdk');
+
+  const wiki = resolveOmniboxInput('id.wikipedia.org', 'google');
+  assert.equal(wiki.route, 'web');
+  assert.equal(wiki.url, 'https://id.wikipedia.org');
+
   assert.equal(resolveOmniboxInput('berita-harian.id', 'google').route, 'news');
   assert.equal(resolveOmniboxInput('fn://architecture', 'google').route, 'architecture');
 
@@ -39,20 +109,11 @@ test('resolveOmniboxInput routes internal URLs, test sites, and search engines a
   assert.ok(ddgSearch.url.startsWith('https://duckduckgo.com/?q='));
 
   const googleSearch = resolveOmniboxInput('webview2 native aot', 'google');
-  assert.ok(googleSearch.url.startsWith('https://google.com/search?q='));
-});
-
-test('idle single-tab RAM stays under 180 MB PRD ceiling', () => {
-  const singleTab = [
-    createTabFromEntry({ url: 'fn://home', route: 'home', title: 'Beranda FN' }),
-  ];
-  const telemetry = computeSystemTelemetry(singleTab, DEFAULT_SETTINGS, defaultYt, false);
-  assert.ok(telemetry.totalRamMb <= 180, `Expected <= 180 MB, got ${telemetry.totalRamMb}`);
-  assert.equal(telemetry.withinIdleTarget, true);
+  assert.ok(googleSearch.url.startsWith('https://www.google.com/search?q='));
 });
 
 test('5 tabs + YouTube stays under 600 MB with Celeron optimizations', () => {
-  const tabs = createInitialTabs();
+  const tabs = createMultiTabFixture();
   const telemetry = computeSystemTelemetry(tabs, DEFAULT_SETTINGS, defaultYt, false);
   assert.ok(telemetry.totalRamMb <= 600, `Expected <= 600 MB, got ${telemetry.totalRamMb}`);
   assert.equal(telemetry.withinLoadTarget, true);
@@ -61,7 +122,7 @@ test('5 tabs + YouTube stays under 600 MB with Celeron optimizations', () => {
 });
 
 test('AV1 software fallback spikes Celeron CPU and causes dropped frames compared to H.264 HW', () => {
-  const tabs = createInitialTabs();
+  const tabs = createMultiTabFixture();
   const av1Settings = { ...DEFAULT_SETTINGS, blockAv1Codec: false };
   const av1Yt: YouTubeSimState = { ...defaultYt, codec: 'av1_sw' };
 
@@ -74,26 +135,22 @@ test('AV1 software fallback spikes Celeron CPU and causes dropped frames compare
 
 test('boostRam hibernates eligible background tabs while protecting active, pinned, and PiP tabs', () => {
   const now = 1_000_000;
-  const tabs = createInitialTabs(now);
+  const tabs = createMultiTabFixture(now);
   const result = boostRam(tabs, 'tab-news', DEFAULT_SETTINGS, defaultYt, false);
 
   assert.ok(result.freedMb > 100);
-  // tab-home is pinned -> must stay awake
   assert.equal(result.tabs.find((t) => t.id === 'tab-home')?.isSleeping, false);
-  // tab-news is active -> must stay awake
   assert.equal(result.tabs.find((t) => t.id === 'tab-news')?.isSleeping, false);
-  // tab-yt & tab-arch -> hibernated
   assert.equal(result.tabs.find((t) => t.id === 'tab-yt')?.isSleeping, true);
   assert.equal(result.tabs.find((t) => t.id === 'tab-arch')?.isSleeping, true);
 
-  // With PiP active, YouTube tab must NOT be hibernated
   const pipResult = boostRam(tabs, 'tab-news', DEFAULT_SETTINGS, defaultYt, true);
   assert.equal(pipResult.tabs.find((t) => t.id === 'tab-yt')?.isSleeping, false);
 });
 
 test('auto-hibernation respects timeout minutes and pin status', () => {
   const now = 1_000_000;
-  const tabs = createInitialTabs(now);
+  const tabs = createMultiTabFixture(now);
   const future = now + 3 * 60 * 1000 + 5000;
   const updated = hibernateInactiveTabs(tabs, 'tab-home', future, 3, false);
 
@@ -111,7 +168,7 @@ test('incognito mode prevents recording history while normal mode records it', (
 });
 
 test('tab navigation, pinning, closing, and bookmark toggling work deterministically', () => {
-  let tabs = createInitialTabs(1000);
+  let tabs = createMultiTabFixture(1000);
   tabs = navigateTab(tabs, 'tab-home', resolveOmniboxInput('docs.fn', 'google'), 2000);
   assert.equal(tabs.find((t) => t.id === 'tab-home')?.route, 'docs');
 

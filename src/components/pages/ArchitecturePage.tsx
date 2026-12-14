@@ -45,8 +45,8 @@ export function ArchitecturePage() {
   const stackItems = [
     {
       layer: 'Bahasa & UI Native',
-      choice: 'C# dengan .NET 8 Native AOT + Win32 / WPF ringan',
-      rationale: 'Menghindari overhead Electron (~150 MB) dan mempercepat cold start < 1,5 detik di SSD.',
+      choice: 'Rust (tao + wry WebView2 + windows-sys)',
+      rationale: 'Menghindari overhead Electron (~150 MB) dan .NET GC sehingga binary ringkas dan cold start < 1,5 detik.',
     },
     {
       layer: 'Rendering Engine',
@@ -55,12 +55,12 @@ export function ArchitecturePage() {
     },
     {
       layer: 'Basis Data Lokal',
-      choice: 'SQLite',
+      choice: 'SQLite (rusqlite bundled)',
       rationale: 'Menyimpan History, Bookmarks, dan Settings dengan pencarian instan dan jejak memori minimal.',
     },
     {
       layer: 'Ad & Tracker Blocker',
-      choice: 'WebView2 WebResourceRequested / WinDivert (EasyList Ringan)',
+      choice: 'WebView2 Preload + Navigation Filter (EasyList Ringan)',
       rationale: 'Mencegat permintaan skrip iklan sebelum dirender sehingga menghemat 30–40% CPU dan RAM.',
     },
   ];
@@ -69,22 +69,22 @@ export function ArchitecturePage() {
     {
       phase: 'Fase 1: Core Prototype',
       time: 'Minggu 1–2',
-      focus: 'Setup proyek C# .NET 8 + WebView2, implementasi Multi-tab, Omnibox, dan navigasi dasar.',
+      focus: 'Setup proyek Rust (tao + wry) + WebView2, implementasi Multi-tab bergaya Chrome, Omnibox, dan navigasi dasar.',
     },
     {
       phase: 'Fase 2: Memory & YouTube Engine',
       time: 'Minggu 3–4',
-      focus: 'Implementasi Tab Hibernation, Ad-Blocker ringan, injeksi skrip H.264/VP9, dan flag optimasi Chromium.',
+      focus: 'Implementasi Tab Hibernation (TrySuspend), SetProcessWorkingSetSize, Ad-Blocker ringan, dan injeksi H.264/VP9.',
     },
     {
       phase: 'Fase 3: Storage & Fitur Pelengkap',
       time: 'Minggu 5',
-      focus: 'Integrasi SQLite untuk Bookmarks, History, Download Manager, dan Mode Incognito (InPrivate).',
+      focus: 'Integrasi rusqlite SQLite untuk Bookmarks, History, Menu Chrome, dan Mode Incognito (InPrivate).',
     },
     {
       phase: 'Fase 4: Profiling & Packaging',
       time: 'Minggu 6',
-      focus: 'Pengujian stres pada perangkat Intel Celeron + RAM 4GB asli, optimasi memory leak, dan installer < 25 MB.',
+      focus: 'Pengujian stres pada Intel Celeron + RAM 4GB asli, optimasi ukuran binary LTO Rust, dan installer .exe/.msi < 25 MB.',
     },
   ];
 

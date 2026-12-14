@@ -5,6 +5,7 @@ export type VideoCodecMode = 'h264_hw' | 'vp9_hw' | 'av1_sw';
 export type PageRoute =
   | 'home'
   | 'youtube'
+  | 'web'
   | 'news'
   | 'docs'
   | 'bookmarks'
@@ -18,6 +19,8 @@ export interface TabNavigationEntry {
   route: PageRoute;
   title: string;
   searchQuery?: string;
+  youtubeVideoId?: string;
+  youtubeQuery?: string;
 }
 
 export interface BrowserTab {
@@ -26,6 +29,8 @@ export interface BrowserTab {
   url: string;
   route: PageRoute;
   searchQuery?: string;
+  youtubeVideoId?: string;
+  youtubeQuery?: string;
   isPinned: boolean;
   isSleeping: boolean;
   lastActiveAt: number;
@@ -81,6 +86,9 @@ export interface YouTubeSimState {
   pipPaused: boolean;
   currentTimeSec: number;
   durationSec: number;
+  activeVideoId: string;
+  activeVideoTitle: string;
+  activeVideoChannel: string;
 }
 
 export interface TelemetrySummary {
@@ -114,36 +122,36 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
 
 export const INITIAL_BOOKMARKS: BookmarkItem[] = [
   {
-    id: 'bm-home',
-    title: 'Beranda FN',
-    url: 'fn://home',
+    id: 'bm-google',
+    title: 'Google',
+    url: 'https://www.google.com',
     folder: 'Utama',
     createdAt: 1734100000000,
   },
   {
     id: 'bm-yt',
-    title: 'YouTube Uji 1080p60',
-    url: 'https://youtube.com/watch?v=celeron-test',
+    title: 'YouTube',
+    url: 'https://www.youtube.com',
     folder: 'Media',
     createdAt: 1734100100000,
   },
   {
-    id: 'bm-news',
-    title: 'Berita Harian (Ad-Test)',
-    url: 'https://berita-harian.id/ekonomi-digital',
-    folder: 'Berita',
+    id: 'bm-wiki',
+    title: 'Wikipedia',
+    url: 'https://id.wikipedia.org',
+    folder: 'Referensi',
     createdAt: 1734100200000,
   },
   {
-    id: 'bm-docs',
-    title: 'Laporan Kerja Q4',
-    url: 'https://docs.fn/laporan-kerja',
-    folder: 'Kerja',
+    id: 'bm-news',
+    title: 'Berita Uji (Ad-Block)',
+    url: 'https://berita-harian.id/ekonomi-digital',
+    folder: 'Uji',
     createdAt: 1734100300000,
   },
   {
     id: 'bm-arch',
-    title: 'Arsitektur & PRD',
+    title: 'Arsitektur FN',
     url: 'fn://architecture',
     folder: 'Teknis',
     createdAt: 1734100400000,
@@ -180,20 +188,53 @@ export const INITIAL_DOWNLOADS: DownloadItem[] = [
   },
 ];
 
+export function extractYouTubeVideoId(rawUrl: string): string | null {
+  try {
+    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const u = new URL(normalized);
+    const host = u.hostname.toLowerCase();
+
+    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+      return id ? (id === 'celeron-test' ? 'aqz-KE-bpKQ' : id) : null;
+    }
+
+    if (host.includes('youtube.com')) {
+      const v = u.searchParams.get('v');
+      if (v) return v === 'celeron-test' ? 'aqz-KE-bpKQ' : v;
+      const parts = u.pathname.split('/').filter(Boolean);
+      if ((parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') && parts[1]) {
+        return parts[1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function resolveOmniboxInput(
   rawInput: string,
   searchEngine: SearchEngine
 ): TabNavigationEntry {
   const trimmed = rawInput.trim();
-  if (!trimmed || trimmed === 'fn://home' || trimmed === 'about:blank') {
+  const lower = trimmed.toLowerCase();
+  if (
+    !trimmed ||
+    lower === 'fn://home' ||
+    lower === 'about:blank' ||
+    lower === 'google.com' ||
+    lower === 'www.google.com' ||
+    lower === 'https://www.google.com' ||
+    lower === 'https://google.com' ||
+    lower === 'https://www.google.com/'
+  ) {
     return {
-      url: 'fn://home',
+      url: 'https://www.google.com',
       route: 'home',
-      title: 'Beranda FN',
+      title: 'Google',
     };
   }
-
-  const lower = trimmed.toLowerCase();
 
   if (lower === 'fn://bookmarks') {
     return {
@@ -227,15 +268,41 @@ export function resolveOmniboxInput(
     };
   }
 
-  if (lower.includes('youtube.com') || lower.includes('youtu.be')) {
+  const looksLikeYtUrl =
+    /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)/i.test(trimmed) ||
+    /^(www\.|m\.)?(youtube\.com|youtu\.be)(\/|$)/i.test(trimmed) ||
+    lower === 'youtube';
+
+  if (looksLikeYtUrl) {
+    const normalizedYtUrl =
+      lower === 'youtube'
+        ? 'https://www.youtube.com'
+        : /^https?:\/\//i.test(trimmed)
+          ? trimmed
+          : `https://${trimmed}`;
+    const videoId = extractYouTubeVideoId(normalizedYtUrl);
+    let ytQuery: string | undefined;
+    try {
+      const u = new URL(normalizedYtUrl);
+      ytQuery = u.searchParams.get('search_query') || undefined;
+    } catch {
+      ytQuery = undefined;
+    }
+
     return {
-      url: 'https://youtube.com/watch?v=celeron-test',
+      url: videoId
+        ? `https://www.youtube.com/watch?v=${videoId}`
+        : ytQuery
+          ? `https://www.youtube.com/results?search_query=${encodeURIComponent(ytQuery)}`
+          : 'https://www.youtube.com',
       route: 'youtube',
-      title: 'YouTube — Uji 1080p 60fps',
+      title: videoId ? 'YouTube — Video' : ytQuery ? `${ytQuery} — YouTube` : 'YouTube',
+      youtubeVideoId: videoId ?? undefined,
+      youtubeQuery: ytQuery,
     };
   }
 
-  if (lower.includes('berita-harian.id') || lower.includes('berita')) {
+  if (lower.includes('berita-harian.id')) {
     return {
       url: 'https://berita-harian.id/ekonomi-digital',
       route: 'news',
@@ -243,7 +310,7 @@ export function resolveOmniboxInput(
     };
   }
 
-  if (lower.includes('docs.fn') || lower.includes('laporan')) {
+  if (lower.includes('docs.fn') || lower === 'fn://docs') {
     return {
       url: 'https://docs.fn/laporan-kerja',
       route: 'docs',
@@ -259,11 +326,40 @@ export function resolveOmniboxInput(
     const normalizedUrl = /^https?:\/\//i.test(trimmed)
       ? trimmed
       : `https://${trimmed}`;
+    let hostTitle = normalizedUrl.replace(/^https?:\/\//i, '').split('/')[0] || 'Halaman Web';
+    try {
+      const u = new URL(normalizedUrl);
+      hostTitle = u.hostname.replace(/^www\./i, '');
+      // Handle google search URLs pasted or clicked
+      if (
+        (u.hostname === 'www.google.com' || u.hostname === 'google.com') &&
+        u.pathname === '/search' &&
+        u.searchParams.get('q')
+      ) {
+        const q = u.searchParams.get('q') || '';
+        return {
+          url: normalizedUrl,
+          route: 'search',
+          title: `${q} — Penelusuran Google`,
+          searchQuery: q,
+        };
+      }
+      if (u.hostname.includes('duckduckgo.com') && u.searchParams.get('q')) {
+        const q = u.searchParams.get('q') || '';
+        return {
+          url: normalizedUrl,
+          route: 'search',
+          title: `${q} — DuckDuckGo`,
+          searchQuery: q,
+        };
+      }
+    } catch {
+      // keep fallback hostTitle
+    }
     return {
       url: normalizedUrl,
-      route: 'search',
-      title: normalizedUrl.replace(/^https?:\/\//i, '').split('/')[0] || 'Halaman Web',
-      searchQuery: normalizedUrl,
+      route: 'web',
+      title: hostTitle,
     };
   }
 
@@ -271,7 +367,7 @@ export function resolveOmniboxInput(
   const searchUrl =
     searchEngine === 'duckduckgo'
       ? `https://duckduckgo.com/?q=${encoded}`
-      : `https://google.com/search?q=${encoded}`;
+      : `https://www.google.com/search?q=${encoded}`;
 
   return {
     url: searchUrl,
@@ -292,6 +388,8 @@ export function createTabFromEntry(
     url: entry.url,
     route: entry.route,
     searchQuery: entry.searchQuery,
+    youtubeVideoId: entry.youtubeVideoId,
+    youtubeQuery: entry.youtubeQuery,
     isPinned: options?.isPinned ?? false,
     isSleeping: options?.isSleeping ?? false,
     lastActiveAt: now,
@@ -303,40 +401,8 @@ export function createTabFromEntry(
 export function createInitialTabs(now = Date.now()): BrowserTab[] {
   return [
     createTabFromEntry(
-      { url: 'fn://home', route: 'home', title: 'Beranda FN' },
-      { id: 'tab-home', isPinned: true, isSleeping: false, now }
-    ),
-    createTabFromEntry(
-      {
-        url: 'https://youtube.com/watch?v=celeron-test',
-        route: 'youtube',
-        title: 'YouTube — Uji 1080p 60fps',
-      },
-      { id: 'tab-yt', isPinned: false, isSleeping: false, now: now - 45000 }
-    ),
-    createTabFromEntry(
-      {
-        url: 'https://berita-harian.id/ekonomi-digital',
-        route: 'news',
-        title: 'Berita Harian — Uji Ad-Blocker',
-      },
-      { id: 'tab-news', isPinned: false, isSleeping: false, now: now - 120000 }
-    ),
-    createTabFromEntry(
-      {
-        url: 'https://docs.fn/laporan-kerja',
-        route: 'docs',
-        title: 'FN Docs — Laporan Kerja Q4',
-      },
-      { id: 'tab-docs', isPinned: false, isSleeping: true, now: now - 240000 }
-    ),
-    createTabFromEntry(
-      {
-        url: 'fn://architecture',
-        route: 'architecture',
-        title: 'Arsitektur & PRD',
-      },
-      { id: 'tab-arch', isPinned: false, isSleeping: false, now: now - 60000 }
+      { url: 'https://www.google.com', route: 'home', title: 'Google' },
+      { id: 'tab-home', isPinned: false, isSleeping: false, now }
     ),
   ];
 }
@@ -357,6 +423,8 @@ export function navigateTab(
       url: entry.url,
       route: entry.route,
       searchQuery: entry.searchQuery,
+      youtubeVideoId: entry.youtubeVideoId,
+      youtubeQuery: entry.youtubeQuery,
       isSleeping: false,
       lastActiveAt: now,
       historyStack: nextStack,
@@ -376,6 +444,8 @@ export function goBackTab(tabs: BrowserTab[], tabId: string, now = Date.now()): 
       url: entry.url,
       route: entry.route,
       searchQuery: entry.searchQuery,
+      youtubeVideoId: entry.youtubeVideoId,
+      youtubeQuery: entry.youtubeQuery,
       isSleeping: false,
       lastActiveAt: now,
       historyIndex: nextIndex,
@@ -396,6 +466,8 @@ export function goForwardTab(tabs: BrowserTab[], tabId: string, now = Date.now()
       url: entry.url,
       route: entry.route,
       searchQuery: entry.searchQuery,
+      youtubeVideoId: entry.youtubeVideoId,
+      youtubeQuery: entry.youtubeQuery,
       isSleeping: false,
       lastActiveAt: now,
       historyIndex: nextIndex,
@@ -419,7 +491,7 @@ export function closeTab(
 
   if (remaining.length === 0) {
     const fallback = createTabFromEntry(
-      { url: 'fn://home', route: 'home', title: 'Beranda FN' },
+      { url: 'https://www.google.com', route: 'home', title: 'Google' },
       { now }
     );
     return {
@@ -495,6 +567,8 @@ export function getActiveTabRamMb(
       return Math.round(36 * procFactor);
     case 'search':
       return Math.round((settings.adBlockerEnabled ? 46 : 74) * procFactor);
+    case 'web':
+      return Math.round((settings.adBlockerEnabled ? 72 : 128) * procFactor);
     case 'news':
       return Math.round((settings.adBlockerEnabled ? 68 : 146) * procFactor);
     case 'youtube': {
@@ -576,6 +650,9 @@ export function computeSystemTelemetry(
         if (tab.route === 'news') {
           ramSavedByAdBlockMb += 78;
           blockedRequestsCount += 27;
+        } else if (tab.route === 'web') {
+          ramSavedByAdBlockMb += 56;
+          blockedRequestsCount += 14;
         } else if (tab.route === 'youtube') {
           ramSavedByAdBlockMb += 32;
           blockedRequestsCount += 11;

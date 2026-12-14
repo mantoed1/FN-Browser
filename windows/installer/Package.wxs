@@ -26,9 +26,9 @@
         </File>
       </Component>
 
-      <Files Include="$(var.PublishDir)\**">
-        <Exclude Files="$(var.PublishDir)\FNBrowser.exe" />
-      </Files>
+      <Component Id="MainReadme" Guid="C93F5C67-5E8B-4A7E-9C01-7D02E3F5E221">
+        <File Id="FNBrowserReadme" Source="$(var.PublishDir)\README.md" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
 
     <Feature Id="ProductFeature" Title="FN Browser" Level="1">

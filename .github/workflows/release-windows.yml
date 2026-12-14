@@ -78,39 +78,22 @@ jobs:
           echo "version=$raw" >> $env:GITHUB_OUTPUT
           echo "msi_version=$msiVersion" >> $env:GITHUB_OUTPUT
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
+      - name: Setup Rust toolchain (MSVC x64)
+        uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: '22'
-          package-manager-cache: false
+          targets: x86_64-pc-windows-msvc
 
-      - name: Build web frontend bundle
+      - name: Run Rust unit tests
+        shell: pwsh
+        run: cargo test --manifest-path windows/fn_browser_rust/Cargo.toml
+
+      - name: Build FN Browser Rust Host (Release)
         shell: pwsh
         run: |
-          if (Test-Path package-lock.json) {
-            npm ci --legacy-peer-deps
-          } else {
-            npm install --legacy-peer-deps --no-audit --no-fund
-          }
-          npm run build
-
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Publish FN Browser Windows Host (.NET 8 + WebView2)
-        shell: pwsh
-        run: |
-          dotnet publish windows/FNBrowser.Host/FNBrowser.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -p:Version=${{ steps.meta.outputs.msi_version }} `
-            -o publish
-
-          New-Item -ItemType Directory -Force -Path publish/wwwroot | Out-Null
-          Copy-Item -Path dist/* -Destination publish/wwwroot -Recurse -Force
+          cargo build --release --manifest-path windows/fn_browser_rust/Cargo.toml
+          New-Item -ItemType Directory -Force -Path publish | Out-Null
+          Copy-Item "windows\fn_browser_rust\target\release\FNBrowser.exe" "publish\FNBrowser.exe" -Force
+          Copy-Item "README.md" "publish\README.md" -Force
 
       - name: Download WebView2 Evergreen Bootstrapper (Optional)
         shell: pwsh
