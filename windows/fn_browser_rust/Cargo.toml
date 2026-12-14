@@ -2,6 +2,7 @@
 name = "fn_browser"
 version = "1.0.0"
 edition = "2021"
+build = "build.rs"
 description = "FN Browser — Peramban web Windows ringan berbasis Rust & WebView2 untuk Intel Celeron dan RAM 4GB"
 
 [[bin]]
@@ -13,7 +14,7 @@ dirs = "5.0"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tao = "0.32.8"
+tao = "0.30.8"
 wry = "0.50.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -27,7 +28,7 @@ windows-sys = { version = "0.59.0", features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
-winres = "0.1"
+winresource = "0.1"
 
 [profile.release]
 opt-level = "z"

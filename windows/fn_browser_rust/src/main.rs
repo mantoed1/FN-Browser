@@ -209,8 +209,8 @@ impl AppState {
 
         builder = builder
             .with_bounds(content_rect)
-            .with_url(&resolved)
-            .with_initialization_script(&init_script)
+            .with_url(resolved.as_str())
+            .with_initialization_script(init_script)
             .with_document_title_changed_handler(move |title| {
                 let _ = proxy_title.send_event(UserEvent::TitleChanged { tab_id, title });
             })
@@ -312,7 +312,7 @@ impl AppState {
         let proxy = self.proxy.clone();
         if let Ok(ov) = WebViewBuilder::new()
             .with_bounds(self.content_rect())
-            .with_html(&html)
+            .with_html(html)
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(UserEvent::IpcFromOverlay(req.body().to_string()));
             })
@@ -558,7 +558,7 @@ fn main() {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(size.width.max(320), init_top_h.min(size.height.max(1))).into(),
         })
-        .with_html(&shell_html)
+        .with_html(shell_html)
         .with_ipc_handler(move |req| {
             let _ = proxy_shell.send_event(UserEvent::IpcFromShell(req.body().to_string()));
         })
