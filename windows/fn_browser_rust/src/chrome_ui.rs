@@ -29,6 +29,8 @@ pub struct ChromeShellState {
     pub ram_mb: u64,
     pub boost_label: Option<String>,
     pub bookmarks: Vec<crate::storage::BookmarkItem>,
+    pub active_downloads_count: usize,
+    pub downloads_count: usize,
 }
 
 pub fn render_chrome_shell_html() -> String {
@@ -131,19 +133,25 @@ pub fn render_chrome_shell_html() -> String {
   .tabs-scroll {
     display: flex;
     align-items: flex-end;
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
   }
   .tabs-scroll::-webkit-scrollbar { display: none; }
 
+  .strip-spacer {
+    flex: 1;
+    min-width: 12px;
+  }
+
   .chrome-tab {
     position: relative;
     height: 33px;
-    min-width: 120px;
-    max-width: 230px;
-    flex: 1;
+    width: 210px;
+    min-width: 110px;
+    max-width: 220px;
+    flex: 0 1 auto;
     display: flex;
     align-items: center;
     padding: 0 6px 0 12px;
@@ -260,6 +268,29 @@ pub fn render_chrome_shell_html() -> String {
     flex-shrink: 0;
   }
   .icon-btn:hover { background: var(--hover-circle); }
+  .dl-btn {
+    height: 28px;
+    min-width: 28px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--tab-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .dl-btn:hover { background: var(--hover-circle); }
+  .dl-badge {
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    color: var(--accent);
+  }
 
   .omnibox {
     flex: 1;
@@ -386,6 +417,7 @@ pub fn render_chrome_shell_html() -> String {
     <button class="tab-search-btn" id="btnTabSearch" title="Cari tab terbuka" aria-label="Cari tab">▾</button>
     <div class="tabs-scroll" id="tabsScroll"></div>
     <button class="new-tab-btn" id="btnNewTab" title="Tab Baru (Ctrl+T)" aria-label="Tab baru">+</button>
+    <div class="strip-spacer"></div>
     <span class="brand-pill" id="brandPill">FN Browser · Rust</span>
   </div>
 
@@ -406,6 +438,14 @@ pub fn render_chrome_shell_html() -> String {
 
     <button class="action-btn primary" id="btnBoost">⚡ Boost RAM</button>
     <button class="action-btn shield-on" id="btnAdBlock">🛡 Blokir: 0</button>
+    <button class="dl-btn" id="btnDownloads" title="Unduhan (Ctrl+J)" aria-label="Buka manajer unduhan">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" y1="15" x2="12" y2="3"></line>
+      </svg>
+      <span class="dl-badge" id="dlBadge" style="display:none"></span>
+    </button>
     <button class="icon-btn" id="btnIncognito" title="Tab Penyamaran Baru">🕶</button>
     <button class="icon-btn" id="btnTheme" title="Ubah Tema Terang / Gelap">☾</button>
     <div class="ram-badge" id="ramBadge">RAM: 148 MB</div>
@@ -416,6 +456,7 @@ pub fn render_chrome_shell_html() -> String {
     <div class="bookmark-list" id="bookmarkList"></div>
     <div class="bookmark-list" style="flex-shrink:0">
       <button class="bookmark-chip" id="btnOpenBookmarks">★ Penanda</button>
+      <button class="bookmark-chip" id="btnOpenDownloads">⬇ Unduhan</button>
       <button class="bookmark-chip" id="btnOpenHistory">🕘 Riwayat</button>
       <button class="bookmark-chip" id="btnOpenSettings">⚙ Pengaturan</button>
     </div>
@@ -430,6 +471,7 @@ pub fn render_chrome_shell_html() -> String {
   const btnBookmark = document.getElementById('btnBookmark');
   const btnBoost = document.getElementById('btnBoost');
   const btnAdBlock = document.getElementById('btnAdBlock');
+  const dlBadge = document.getElementById('dlBadge');
   const btnTheme = document.getElementById('btnTheme');
   const ramBadge = document.getElementById('ramBadge');
   const bookmarkBar = document.getElementById('bookmarkBar');
@@ -446,10 +488,12 @@ pub fn render_chrome_shell_html() -> String {
   document.getElementById('btnBookmark').onclick = () => send({ type: 'openOverlay', panel: 'bookmark-editor' });
   document.getElementById('btnBoost').onclick = () => send({ type: 'boostRam' });
   document.getElementById('btnAdBlock').onclick = () => send({ type: 'toggleAdBlocker' });
+  document.getElementById('btnDownloads').onclick = () => send({ type: 'openOverlay', panel: 'downloads' });
   document.getElementById('btnIncognito').onclick = () => send({ type: 'newTab', incognito: true });
   document.getElementById('btnTheme').onclick = () => send({ type: 'toggleTheme' });
   document.getElementById('btnMenu').onclick = () => send({ type: 'openOverlay', panel: 'menu' });
   document.getElementById('btnOpenBookmarks').onclick = () => send({ type: 'openOverlay', panel: 'bookmarks' });
+  document.getElementById('btnOpenDownloads').onclick = () => send({ type: 'openOverlay', panel: 'downloads' });
   document.getElementById('btnOpenHistory').onclick = () => send({ type: 'openOverlay', panel: 'history' });
   document.getElementById('btnOpenSettings').onclick = () => send({ type: 'openOverlay', panel: 'settings' });
 
@@ -478,6 +522,14 @@ pub fn render_chrome_shell_html() -> String {
     btnAdBlock.textContent = state.adBlockerEnabled
       ? `🛡 Blokir: ${state.blockedCount}`
       : '🛡 Iklan Off';
+
+    if (state.activeDownloadsCount > 0) {
+      dlBadge.style.display = 'inline';
+      dlBadge.textContent = String(state.activeDownloadsCount);
+    } else {
+      dlBadge.style.display = 'none';
+      dlBadge.textContent = '';
+    }
 
     btnTheme.textContent = state.theme === 'dark' ? '☀' : '☾';
     ramBadge.textContent = `RAM: ${state.ramMb} MB`;
@@ -541,6 +593,7 @@ pub fn render_overlay_panel_html(
     state: &ChromeShellState,
     settings: &crate::storage::BrowserSettings,
     history: &[crate::storage::HistoryItem],
+    downloads: &[crate::storage::DownloadItem],
 ) -> String {
     let dark_class = if state.theme == "dark" || state.is_incognito {
         "dark"
@@ -550,6 +603,7 @@ pub fn render_overlay_panel_html(
     let tabs_json = serde_json::to_string(&state.tabs).unwrap_or_else(|_| "[]".into());
     let bookmarks_json = serde_json::to_string(&state.bookmarks).unwrap_or_else(|_| "[]".into());
     let history_json = serde_json::to_string(history).unwrap_or_else(|_| "[]".into());
+    let downloads_json = serde_json::to_string(downloads).unwrap_or_else(|_| "[]".into());
     let settings_json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
     let active_url_json = serde_json::to_string(&state.active_url).unwrap_or_else(|_| "\"\"".into());
     let active_title_json = serde_json::to_string(&state.active_title).unwrap_or_else(|_| "\"\"".into());
@@ -640,6 +694,7 @@ pub fn render_overlay_panel_html(
       <button class="btn" onclick="send({{type:'openOverlay', panel:'menu'}})">Menu Chrome</button>
       <button class="btn" onclick="send({{type:'openOverlay', panel:'tabs'}})">Daftar Tab</button>
       <button class="btn" onclick="send({{type:'openOverlay', panel:'bookmarks'}})">Penanda</button>
+      <button class="btn" onclick="send({{type:'openOverlay', panel:'downloads'}})">Unduhan</button>
       <button class="btn" onclick="send({{type:'openOverlay', panel:'history'}})">Riwayat</button>
       <button class="btn" onclick="send({{type:'openOverlay', panel:'settings'}})">Pengaturan Celeron</button>
     </div>
@@ -653,6 +708,7 @@ pub fn render_overlay_panel_html(
   const TABS = {tabs_json};
   const BOOKMARKS = {bookmarks_json};
   const HISTORY = {history_json};
+  const DOWNLOADS = {downloads_json};
   const SETTINGS = {settings_json};
   const ACTIVE_URL = {active_url_json};
   const ACTIVE_TITLE = {active_title_json};
@@ -725,6 +781,7 @@ pub fn render_overlay_panel_html(
     const items = [
       ['Tab Baru (Google)', 'Ctrl+T', () => send({{type:'newTab', incognito:false}})],
       ['Jendela / Tab Penyamaran Baru', 'Ctrl+Shift+N', () => send({{type:'newTab', incognito:true}})],
+      ['Unduhan', '⬇', () => send({{type:'openOverlay', panel:'downloads'}})],
       ['Penanda Tersimpan', '★', () => send({{type:'openOverlay', panel:'bookmarks'}})],
       ['Riwayat Penjelajahan', '🕘', () => send({{type:'openOverlay', panel:'history'}})],
       ['Boost RAM & Tidurkan Tab Latar', '⚡', () => {{ send({{type:'boostRam'}}); send({{type:'closeOverlay'}}); }}],
@@ -852,6 +909,68 @@ pub fn render_overlay_panel_html(
         content.appendChild(r);
       }}
     }}
+  }} else if (PANEL === 'downloads') {{
+    title.textContent = `Unduhan (${{DOWNLOADS.length}})`;
+    const bar = document.createElement('div');
+    bar.className = 'row';
+    bar.innerHTML = '<span class="sub">File disimpan ke folder Downloads Windows dan dicatat di SQLite</span>';
+    const actionsTop = document.createElement('div');
+    actionsTop.style.cssText = 'display:flex;gap:8px;flex-shrink:0';
+
+    const openDirBtn = document.createElement('button');
+    openDirBtn.className = 'btn';
+    openDirBtn.textContent = 'Buka Folder Downloads';
+    openDirBtn.onclick = () => send({{type:'openDownloadFolder', path: ''}});
+
+    const clearBtn = document.createElement('button');
+    clearBtn.className = 'btn';
+    clearBtn.textContent = 'Bersihkan Daftar';
+    clearBtn.onclick = () => send({{type:'clearDownloads'}});
+
+    actionsTop.appendChild(openDirBtn);
+    actionsTop.appendChild(clearBtn);
+    bar.appendChild(actionsTop);
+    content.appendChild(bar);
+
+    if (DOWNLOADS.length === 0) {{
+      const empty = document.createElement('div');
+      empty.className = 'row';
+      empty.innerHTML = '<span class="sub">Belum ada unduhan. Unduh file dari situs mana pun untuk melihat progres dan riwayatnya di sini.</span>';
+      content.appendChild(empty);
+    }} else {{
+      for (const dl of DOWNLOADS) {{
+        const r = document.createElement('div');
+        r.className = 'row';
+        const statusLabel = dl.status === 'completed'
+          ? 'Selesai'
+          : (dl.status === 'failed' ? 'Gagal / Dibatalkan' : 'Mengunduh...');
+
+        const info = document.createElement('div');
+        info.style.cssText = 'min-width:0;flex:1';
+        info.innerHTML = `<strong>${{escapeHtml(dl.fileName)}}</strong> · <span class="sub">${{escapeHtml(statusLabel)}}</span><div class="sub" style="word-break:break-all">${{escapeHtml(dl.path || dl.url)}}</div>`;
+
+        const btns = document.createElement('div');
+        btns.style.cssText = 'display:flex;gap:6px;flex-shrink:0';
+
+        if (dl.status === 'completed' && dl.path) {{
+          const openBtn = document.createElement('button');
+          openBtn.className = 'btn primary';
+          openBtn.textContent = 'Buka File';
+          openBtn.onclick = () => send({{type:'openDownloadFile', path: dl.path}});
+          btns.appendChild(openBtn);
+        }}
+
+        const folderBtn = document.createElement('button');
+        folderBtn.className = 'btn';
+        folderBtn.textContent = 'Tampilkan Folder';
+        folderBtn.onclick = () => send({{type:'openDownloadFolder', path: dl.path || ''}});
+        btns.appendChild(folderBtn);
+
+        r.appendChild(info);
+        r.appendChild(btns);
+        content.appendChild(r);
+      }}
+    }}
   }} else if (PANEL === 'history') {{
     title.textContent = `Riwayat Penjelajahan (${{HISTORY.length}})`;
     const bar = document.createElement('div');
@@ -866,11 +985,15 @@ pub fn render_overlay_panel_html(
     for (const h of HISTORY) {{
       const r = document.createElement('div');
       r.className = 'row';
-      r.innerHTML = `<div style="min-width:0;flex:1;cursor:pointer" onclick='send({{type:"navigate",input:${{JSON.stringify(h.url)}}}})'><strong>${{h.title}}</strong><div class="sub">${{h.url}}</div></div>`;
+      const info = document.createElement('div');
+      info.style.cssText = 'min-width:0;flex:1;cursor:pointer';
+      info.innerHTML = `<strong>${{escapeHtml(h.title)}}</strong><div class="sub">${{escapeHtml(h.url)}}</div>`;
+      info.onclick = () => send({{type:'navigate', input: h.url}});
       const del = document.createElement('button');
       del.className = 'btn';
       del.textContent = 'Hapus';
       del.onclick = () => send({{type:'deleteHistory', id:h.id}});
+      r.appendChild(info);
       r.appendChild(del);
       content.appendChild(r);
     }}
@@ -903,7 +1026,7 @@ pub fn render_overlay_panel_html(
     sleepRow.appendChild(sel);
     content.appendChild(sleepRow);
 
-    addSwitch('Pemblokir Iklan & Tracker Ringan', 'Memblokir domain iklan populer sebelum dimuat', 'adBlockerEnabled');
+    addSwitch('Pemblokir Iklan & Tracker Ringan (YouTube & Web)', 'Memblokir domain iklan & iklan YouTube sebelum dimuat', 'adBlockerEnabled');
     addSwitch('Blokir Codec AV1 (Paksa H.264/VP9 GPU)', 'Mencegah lag YouTube pada CPU Celeron lama', 'blockAv1Codec');
     addSwitch('YouTube Lite Mode', 'Menyembunyikan live chat otomatis & ambient mode', 'youtubeLiteMode');
     addSwitch('Tampilkan Bilah Penanda', 'Akses cepat situs di bawah Omnibox', 'showBookmarkBar');
@@ -917,6 +1040,7 @@ pub fn render_overlay_panel_html(
         tabs_json = tabs_json,
         bookmarks_json = bookmarks_json,
         history_json = history_json,
+        downloads_json = downloads_json,
         settings_json = settings_json,
         active_url_json = active_url_json,
         active_title_json = active_title_json,

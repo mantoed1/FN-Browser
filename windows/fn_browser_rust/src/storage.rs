@@ -55,6 +55,17 @@ pub struct HistoryItem {
     pub visited_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadItem {
+    pub id: i64,
+    pub file_name: String,
+    pub url: String,
+    pub path: String,
+    pub status: String,
+    pub started_at: i64,
+}
+
 pub struct Storage {
     conn: Connection,
 }
@@ -102,6 +113,14 @@ impl Storage {
                 title TEXT NOT NULL,
                 url TEXT NOT NULL,
                 visited_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                path TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at INTEGER NOT NULL
             );
             ",
         )?;
@@ -309,6 +328,90 @@ impl Storage {
     pub fn clear_history(&self) {
         let _ = self.conn.execute("DELETE FROM history", []);
     }
+
+    pub fn record_download_started(&self, url: &str, path: &str) -> i64 {
+        let file_name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("unduhan")
+            .to_string();
+        let _ = self.conn.execute(
+            "INSERT INTO downloads (file_name, url, path, status, started_at) VALUES (?1, ?2, ?3, 'downloading', ?4)",
+            params![file_name, url, path, unix_now()],
+        );
+        self.conn.last_insert_rowid()
+    }
+
+    pub fn update_download_completed(&self, url: &str, path: Option<&str>, success: bool) {
+        let new_status = if success { "completed" } else { "failed" };
+        let target_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM downloads WHERE url = ?1 ORDER BY id DESC LIMIT 1",
+                params![url],
+                |row| row.get(0),
+            )
+            .ok();
+
+        if let Some(id) = target_id {
+            if let Some(final_path) = path {
+                let file_name = std::path::Path::new(final_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or("unduhan")
+                    .to_string();
+                let _ = self.conn.execute(
+                    "UPDATE downloads SET file_name = ?1, path = ?2, status = ?3 WHERE id = ?4",
+                    params![file_name, final_path, new_status, id],
+                );
+            } else {
+                let _ = self.conn.execute(
+                    "UPDATE downloads SET status = ?1 WHERE id = ?2",
+                    params![new_status, id],
+                );
+            }
+        } else if let Some(final_path) = path {
+            let file_name = std::path::Path::new(final_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or("unduhan")
+                .to_string();
+            let _ = self.conn.execute(
+                "INSERT INTO downloads (file_name, url, path, status, started_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![file_name, url, final_path, new_status, unix_now()],
+            );
+        }
+    }
+
+    pub fn list_downloads(&self, limit: usize) -> Vec<DownloadItem> {
+        let mut items = Vec::new();
+        if let Ok(mut stmt) = self.conn.prepare(
+            "SELECT id, file_name, url, path, status, started_at FROM downloads ORDER BY id DESC LIMIT ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![limit as i64], |row| {
+                Ok(DownloadItem {
+                    id: row.get(0)?,
+                    file_name: row.get(1)?,
+                    url: row.get(2)?,
+                    path: row.get(3)?,
+                    status: row.get(4)?,
+                    started_at: row.get(5)?,
+                })
+            }) {
+                for row in rows.flatten() {
+                    items.push(row);
+                }
+            }
+        }
+        items
+    }
+
+    pub fn clear_downloads(&self) {
+        let _ = self.conn.execute("DELETE FROM downloads", []);
+    }
 }
 
 fn unix_now() -> i64 {
@@ -397,6 +500,9 @@ const AD_BLOCKED_DOMAINS: &[&str] = &[
     "googletagmanager.com",
     "adservice.google.com",
     "pagead2.googlesyndication.com",
+    "tpc.googlesyndication.com",
+    "static.doubleclick.net",
+    "s0.2mdn.net",
     "ads.youtube.com",
     "taboola.com",
     "outbrain.com",
@@ -410,16 +516,63 @@ const AD_BLOCKED_DOMAINS: &[&str] = &[
     "mgid.com",
     "zedo.com",
     "popads.net",
+    "moatads.com",
+    "adsafeprotected.com",
+    "teads.tv",
+    "innity.com",
+    "adskeeper.com",
+    "revcontent.com",
+    "propellerads.com",
 ];
+
+fn is_youtube_host(host: &str) -> bool {
+    host == "youtube.com"
+        || host.ends_with(".youtube.com")
+        || host == "youtube-nocookie.com"
+        || host.ends_with(".youtube-nocookie.com")
+}
 
 pub fn is_blocked_ad_url(url: &str) -> bool {
     let Some(host) = extract_host(url) else {
         return false;
     };
 
-    AD_BLOCKED_DOMAINS
+    if AD_BLOCKED_DOMAINS
         .iter()
         .any(|blocked| host == *blocked || host.ends_with(&format!(".{blocked}")))
+    {
+        return true;
+    }
+
+    let lower = url.to_ascii_lowercase();
+    if is_youtube_host(&host) {
+        if lower.contains("/pagead/")
+            || lower.contains("/api/stats/ads")
+            || lower.contains("/ptracking")
+            || lower.contains("/get_midroll_info")
+            || lower.contains("/youtubei/v1/player/ad_break")
+            || lower.contains("adformat=")
+            || lower.contains("ad_type=")
+            || lower.contains("&oad=")
+            || lower.contains("?oad=")
+        {
+            return true;
+        }
+    }
+
+    if host == "googlevideo.com" || host.ends_with(".googlevideo.com") {
+        if lower.contains("&ctier=l")
+            || lower.contains("?ctier=l")
+            || lower.contains("&oad=")
+            || lower.contains("?oad=")
+            || lower.contains("adformat=")
+            || lower.contains("ad_type=")
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 pub fn derive_tab_title(url: &str) -> String {
@@ -463,48 +616,157 @@ pub fn build_optimization_init_script(
         ""
     };
 
-    let adblock_js = if ad_blocker_enabled {
+    let adblock_init_flag = if ad_blocker_enabled { "true" } else { "false" };
+    let adblock_js = format!(
         r#"
-        try {
+        try {{
+          window.__fnAdBlockEnabled = {adblock_init_flag};
+          const syncAdBodyClass = () => {{
+            if (document.documentElement) {{
+              document.documentElement.classList.toggle('fn-adblock-on', Boolean(window.__fnAdBlockEnabled));
+            }}
+          }};
+          window.__fnSetAdBlockEnabled = (enabled) => {{
+            window.__fnAdBlockEnabled = Boolean(enabled);
+            syncAdBodyClass();
+          }};
+          syncAdBodyClass();
+
           const adHosts = [
             'doubleclick.net', 'googlesyndication.com', 'googleadservices.com',
             'google-analytics.com', 'googletagmanager.com', 'adservice.google.com',
-            'taboola.com', 'outbrain.com', 'criteo.com', 'scorecardresearch.com',
-            'amazon-adsystem.com', 'adnxs.com', 'popads.net', 'mgid.com'
+            'ads.youtube.com', 'taboola.com', 'outbrain.com', 'criteo.com',
+            'scorecardresearch.com', 'amazon-adsystem.com', 'adnxs.com',
+            'pubmatic.com', 'rubiconproject.com', 'quantserve.com',
+            'popads.net', 'mgid.com', 'moatads.com', 'teads.tv', 'innity.com'
           ];
-          const isAdUrl = (raw) => {
-            try {
+          const isAdUrl = (raw) => {{
+            try {{
+              if (!window.__fnAdBlockEnabled) return false;
               const u = new URL(raw, location.href);
-              return adHosts.some(h => u.hostname === h || u.hostname.endsWith('.' + h));
-            } catch (_) { return false; }
-          };
+              const host = u.hostname.toLowerCase();
+              if (adHosts.some(h => host === h || host.endsWith('.' + h))) return true;
+              const full = u.href.toLowerCase();
+              if (host === 'youtube.com' || host.endsWith('.youtube.com')) {{
+                if (full.includes('/pagead/') || full.includes('/api/stats/ads') ||
+                    full.includes('/ptracking') || full.includes('/get_midroll_info') ||
+                    full.includes('/youtubei/v1/player/ad_break') || full.includes('adformat=')) {{
+                  return true;
+                }}
+              }}
+              if (host === 'googlevideo.com' || host.endsWith('.googlevideo.com')) {{
+                if (full.includes('&ctier=l') || full.includes('&oad=') || full.includes('adformat=')) {{
+                  return true;
+                }}
+              }}
+              return false;
+            }} catch (_) {{ return false; }}
+          }};
+
+          const stripYtAds = (obj) => {{
+            if (!window.__fnAdBlockEnabled || !obj || typeof obj !== 'object') return obj;
+            if ('adPlacements' in obj) obj.adPlacements = [];
+            if ('playerAds' in obj) obj.playerAds = [];
+            if ('adSlots' in obj) obj.adSlots = [];
+            return obj;
+          }};
+
+          const origJsonParse = JSON.parse;
+          JSON.parse = function() {{
+            const parsed = origJsonParse.apply(this, arguments);
+            if (location.hostname.includes('youtube.com')) {{
+              stripYtAds(parsed);
+            }}
+            return parsed;
+          }};
+
+          const origRespJson = Response.prototype.json;
+          Response.prototype.json = function() {{
+            return origRespJson.apply(this, arguments).then((data) => {{
+              if (location.hostname.includes('youtube.com')) {{
+                stripYtAds(data);
+              }}
+              return data;
+            }});
+          }};
+
           const origFetch = window.fetch;
-          if (origFetch) {
-            window.fetch = function(input, init) {
+          if (origFetch) {{
+            window.fetch = function(input, init) {{
               const url = typeof input === 'string' ? input : (input && input.url) || '';
-              if (url && isAdUrl(url)) {
-                return Promise.resolve(new Response('', { status: 204 }));
-              }
+              if (url && isAdUrl(url)) {{
+                return Promise.resolve(new Response('', {{ status: 204 }}));
+              }}
               return origFetch.apply(this, arguments);
-            };
-          }
+            }};
+          }}
+
           const origOpen = XMLHttpRequest.prototype.open;
-          XMLHttpRequest.prototype.open = function(method, url) {
-            if (typeof url === 'string' && isAdUrl(url)) {
+          XMLHttpRequest.prototype.open = function(method, url) {{
+            if (typeof url === 'string' && isAdUrl(url)) {{
               this.__fnBlocked = true;
-            }
+            }}
             return origOpen.apply(this, arguments);
-          };
+          }};
           const origSend = XMLHttpRequest.prototype.send;
-          XMLHttpRequest.prototype.send = function() {
+          XMLHttpRequest.prototype.send = function() {{
             if (this.__fnBlocked) return;
             return origSend.apply(this, arguments);
-          };
-        } catch (_) {}
+          }};
+
+          if (location.hostname.includes('youtube.com')) {{
+            const injectAdStyles = () => {{
+              if (document.getElementById('fn-adblock-css')) return;
+              const style = document.createElement('style');
+              style.id = 'fn-adblock-css';
+              style.textContent = `
+                html.fn-adblock-on ytd-ad-slot-renderer,
+                html.fn-adblock-on ytd-in-feed-ad-layout-renderer,
+                html.fn-adblock-on ytd-banner-promo-renderer,
+                html.fn-adblock-on ytd-promoted-sparkles-web-renderer,
+                html.fn-adblock-on ytd-display-ad-renderer,
+                html.fn-adblock-on ytd-action-companion-ad-renderer,
+                html.fn-adblock-on #masthead-ad,
+                html.fn-adblock-on #player-ads,
+                html.fn-adblock-on .ytp-ad-module,
+                html.fn-adblock-on .ytp-ad-overlay-container {{ display: none !important; }}
+              `;
+              (document.head || document.documentElement).appendChild(style);
+            }};
+            injectAdStyles();
+
+            const skipYouTubeAds = () => {{
+              if (!window.__fnAdBlockEnabled) return;
+              injectAdStyles();
+              if (window.ytInitialPlayerResponse) {{
+                stripYtAds(window.ytInitialPlayerResponse);
+              }}
+              const skipBtn = document.querySelector(
+                '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern'
+              );
+              if (skipBtn && typeof skipBtn.click === 'function') {{
+                skipBtn.click();
+              }}
+              const closeOverlay = document.querySelector('.ytp-ad-overlay-close-button');
+              if (closeOverlay && typeof closeOverlay.click === 'function') {{
+                closeOverlay.click();
+              }}
+              const player = document.querySelector('.html5-video-player');
+              if (player && player.classList.contains('ad-showing')) {{
+                const video = player.querySelector('video');
+                if (video) {{
+                  video.muted = true;
+                  if (Number.isFinite(video.duration) && video.duration > 0) {{
+                    video.currentTime = video.duration;
+                  }}
+                }}
+              }}
+            }};
+            setInterval(skipYouTubeAds, 450);
+          }}
+        }} catch (_) {{}}
         "#
-    } else {
-        ""
-    };
+    );
 
     let yt_lite_js = if youtube_lite_mode {
         r#"
@@ -560,11 +822,17 @@ mod tests {
     }
 
     #[test]
-    fn blocks_known_ad_hosts_but_allows_google_and_youtube() {
+    fn blocks_known_ad_hosts_and_youtube_ads_but_allows_google_and_youtube_videos() {
         assert!(is_blocked_ad_url("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"));
         assert!(is_blocked_ad_url("https://securepubads.g.doubleclick.net/tag/js/gpt.js"));
+        assert!(is_blocked_ad_url("https://www.youtube.com/pagead/interaction/?ai=123"));
+        assert!(is_blocked_ad_url("https://www.youtube.com/api/stats/ads?ns=yt"));
+        assert!(is_blocked_ad_url("https://www.youtube.com/youtubei/v1/player/ad_break?key=abc"));
+        assert!(is_blocked_ad_url("https://rr1---sn-npoe7nes.googlevideo.com/videoplayback?expire=1&oad=1"));
         assert!(!is_blocked_ad_url("https://www.google.com/search?q=rust"));
         assert!(!is_blocked_ad_url("https://www.youtube.com/watch?v=aqz-KE-bpKQ"));
+        assert!(!is_blocked_ad_url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false"));
+        assert!(!is_blocked_ad_url("https://rr1---sn-npoe7nes.googlevideo.com/videoplayback?expire=1&itag=18"));
     }
 
     #[test]
@@ -618,5 +886,29 @@ mod tests {
         assert_eq!(updated.id, saved.id);
         assert_eq!(updated.title, "Panduan Rust Cepat");
         assert_eq!(updated.url, "https://doc.rust-lang.org/book/");
+    }
+
+    #[test]
+    fn sqlite_persists_download_lifecycle() {
+        let storage = Storage::open_in_memory().expect("open sqlite in memory");
+        let _id = storage.record_download_started(
+            "https://example.com/installer.msi",
+            "C:\\Users\\User\\Downloads\\installer.msi",
+        );
+        let list = storage.list_downloads(10);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].file_name, "installer.msi");
+        assert_eq!(list[0].status, "downloading");
+
+        storage.update_download_completed(
+            "https://example.com/installer.msi",
+            Some("C:\\Users\\User\\Downloads\\installer.msi"),
+            true,
+        );
+        let updated = storage.list_downloads(10);
+        assert_eq!(updated[0].status, "completed");
+
+        storage.clear_downloads();
+        assert!(storage.list_downloads(10).is_empty());
     }
 }

@@ -7,6 +7,8 @@ mod storage;
 use serde::Deserialize;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -19,8 +21,8 @@ use crate::chrome_ui::{
     render_chrome_shell_html, render_overlay_panel_html, ChromeShellState, UiTabDto,
 };
 use crate::memory::{
-    get_app_ram_mb, go_back_webview, go_forward_webview, reload_webview, resume_webview,
-    trim_process_tree_memory, try_suspend_webview,
+    get_app_ram_mb, go_back_webview, go_forward_webview, install_ad_blocker, reload_webview,
+    resume_webview, trim_process_tree_memory, try_suspend_webview,
 };
 use crate::storage::{
     build_optimization_init_script, derive_tab_title, is_blocked_ad_url, resolve_omnibox_input,
@@ -34,6 +36,8 @@ enum UserEvent {
     TitleChanged { tab_id: u64, title: String },
     PageLoaded { tab_id: u64, url: String },
     NewTabRequested { url: String, incognito: bool },
+    DownloadStarted { url: String, path: String },
+    DownloadCompleted { url: String, path: Option<String>, success: bool },
     AdBlocked,
     Tick,
 }
@@ -75,6 +79,9 @@ enum ShellCommand {
     },
     DeleteHistory { id: i64 },
     ClearHistory,
+    OpenDownloadFile { path: String },
+    OpenDownloadFolder { path: String },
+    ClearDownloads,
     UpdateSettings { patch: serde_json::Value },
 }
 
@@ -94,6 +101,7 @@ struct AppState {
     proxy: EventLoopProxy<UserEvent>,
     storage: Storage,
     settings: BrowserSettings,
+    ad_blocker_flag: Arc<AtomicBool>,
     web_context: WebContext,
     chrome_webview: WebView,
     overlay_webview: Option<WebView>,
@@ -154,6 +162,17 @@ impl AppState {
         }
     }
 
+    fn sync_ad_blocker_state(&self) {
+        let enabled = self.settings.ad_blocker_enabled;
+        self.ad_blocker_flag.store(enabled, Ordering::Relaxed);
+        let js = format!("window.__fnSetAdBlockEnabled && window.__fnSetAdBlockEnabled({enabled});");
+        for tab in &self.tabs {
+            if !tab.is_sleeping {
+                let _ = tab.webview.evaluate_script(&js);
+            }
+        }
+    }
+
     fn build_shell_state(&self) -> ChromeShellState {
         let active_tab = self.tabs.iter().find(|t| t.id == self.active_tab_id);
         let active_title = active_tab.map(|t| t.title.clone()).unwrap_or_default();
@@ -161,6 +180,12 @@ impl AppState {
         let is_incognito = active_tab.map(|t| t.is_incognito).unwrap_or(false);
         let active_bookmark = self.storage.find_bookmark_by_url(&active_url);
         let is_bookmarked = active_bookmark.is_some();
+        let downloads = self.storage.list_downloads(100);
+        let active_downloads_count = downloads
+            .iter()
+            .filter(|d| d.status == "downloading")
+            .count();
+        let downloads_count = downloads.len();
 
         ChromeShellState {
             tabs: self
@@ -189,6 +214,8 @@ impl AppState {
             ram_mb: self.ram_mb,
             boost_label: self.boost_label.clone(),
             bookmarks: self.storage.list_bookmarks(),
+            active_downloads_count,
+            downloads_count,
         }
     }
 
@@ -216,7 +243,11 @@ impl AppState {
         let proxy_load = self.proxy.clone();
         let proxy_nav = self.proxy.clone();
         let proxy_win = self.proxy.clone();
-        let ad_block_on = self.settings.ad_blocker_enabled;
+        let proxy_dl_start = self.proxy.clone();
+        let proxy_dl_done = self.proxy.clone();
+        let proxy_ad = self.proxy.clone();
+        let nav_ad_flag = self.ad_blocker_flag.clone();
+        let res_ad_flag = self.ad_blocker_flag.clone();
 
         let mut builder = if incognito {
             WebViewBuilder::new().with_incognito(true)
@@ -240,7 +271,7 @@ impl AppState {
                 }
             })
             .with_navigation_handler(move |nav_url| {
-                if ad_block_on && is_blocked_ad_url(&nav_url) {
+                if nav_ad_flag.load(Ordering::Relaxed) && is_blocked_ad_url(&nav_url) {
                     let _ = proxy_nav.send_event(UserEvent::AdBlocked);
                     return false;
                 }
@@ -252,9 +283,31 @@ impl AppState {
                     incognito,
                 });
                 false
+            })
+            .with_download_started_handler(move |dl_url, dl_path| {
+                if let Some(parent) = dl_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let path_str = dl_path.to_string_lossy().to_string();
+                let _ = proxy_dl_start.send_event(UserEvent::DownloadStarted {
+                    url: dl_url,
+                    path: path_str,
+                });
+                true
+            })
+            .with_download_completed_handler(move |dl_url, dl_path, success| {
+                let path_str = dl_path.map(|p| p.to_string_lossy().to_string());
+                let _ = proxy_dl_done.send_event(UserEvent::DownloadCompleted {
+                    url: dl_url,
+                    path: path_str,
+                    success,
+                });
             });
 
         if let Ok(webview) = builder.build_as_child(&self.window) {
+            install_ad_blocker(&webview, res_ad_flag, move || {
+                let _ = proxy_ad.send_event(UserEvent::AdBlocked);
+            });
             let tab = BrowserTab {
                 id: tab_id,
                 title: derive_tab_title(&resolved),
@@ -317,7 +370,8 @@ impl AppState {
     fn open_overlay(&mut self, panel: &str) {
         let state = self.build_shell_state();
         let history = self.storage.list_history(120);
-        let html = render_overlay_panel_html(panel, &state, &self.settings, &history);
+        let downloads = self.storage.list_downloads(100);
+        let html = render_overlay_panel_html(panel, &state, &self.settings, &history, &downloads);
 
         if let Some(ref ov) = self.overlay_webview {
             let _ = ov.load_html(&html);
@@ -430,6 +484,7 @@ impl AppState {
             }
             ShellCommand::ToggleAdBlocker => {
                 self.settings.ad_blocker_enabled = !self.settings.ad_blocker_enabled;
+                self.sync_ad_blocker_state();
                 self.storage.save_settings(&self.settings);
                 self.push_shell_state();
             }
@@ -484,12 +539,24 @@ impl AppState {
                 self.storage.clear_history();
                 self.open_overlay("history");
             }
+            ShellCommand::OpenDownloadFile { path } => {
+                open_path_in_os(&path, false);
+            }
+            ShellCommand::OpenDownloadFolder { path } => {
+                open_path_in_os(&path, true);
+            }
+            ShellCommand::ClearDownloads => {
+                self.storage.clear_downloads();
+                self.push_shell_state();
+                self.open_overlay("downloads");
+            }
             ShellCommand::UpdateSettings { patch } => {
                 if let Some(v) = patch.get("autoSleepMinutes").and_then(|x| x.as_u64()) {
                     self.settings.auto_sleep_minutes = v as u32;
                 }
                 if let Some(v) = patch.get("adBlockerEnabled").and_then(|x| x.as_bool()) {
                     self.settings.ad_blocker_enabled = v;
+                    self.sync_ad_blocker_state();
                 }
                 if let Some(v) = patch.get("blockAv1Codec").and_then(|x| x.as_bool()) {
                     self.settings.block_av1_codec = v;
@@ -554,6 +621,33 @@ fn configure_webview2_flags(settings: &BrowserSettings) {
     }
 }
 
+fn open_path_in_os(raw_path: &str, reveal_in_folder: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let trimmed = raw_path.trim();
+        if reveal_in_folder {
+            if !trimmed.is_empty() && std::path::Path::new(trimmed).exists() {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{trimmed}"))
+                    .spawn();
+                return;
+            }
+            let fallback = dirs::download_dir().unwrap_or_else(Storage::data_dir);
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(fallback)
+                .spawn();
+            return;
+        }
+        if !trimmed.is_empty() && std::path::Path::new(trimmed).exists() {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(trimmed)
+                .spawn();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (raw_path, reveal_in_folder);
+}
+
 fn load_window_icon() -> Option<tao::window::Icon> {
     let bytes = include_bytes!("../assets/icon_64.rgba");
     tao::window::Icon::from_rgba(bytes.to_vec(), 64, 64).ok()
@@ -601,11 +695,13 @@ fn main() {
         .expect("gagal membuat Chrome UI WebView");
 
     let initial_ram = get_app_ram_mb();
+    let ad_blocker_flag = Arc::new(AtomicBool::new(settings.ad_blocker_enabled));
     let state = Rc::new(RefCell::new(AppState {
         window,
         proxy: proxy.clone(),
         storage,
         settings,
+        ad_blocker_flag,
         web_context,
         chrome_webview,
         overlay_webview: None,
@@ -675,6 +771,21 @@ fn main() {
                     }
                     UserEvent::NewTabRequested { url, incognito } => {
                         st.create_tab(&url, incognito);
+                    }
+                    UserEvent::DownloadStarted { url, path } => {
+                        st.storage.record_download_started(&url, &path);
+                        st.push_shell_state();
+                        if st.active_overlay_panel.as_deref() == Some("downloads") {
+                            st.open_overlay("downloads");
+                        }
+                    }
+                    UserEvent::DownloadCompleted { url, path, success } => {
+                        st.storage
+                            .update_download_completed(&url, path.as_deref(), success);
+                        st.push_shell_state();
+                        if st.active_overlay_panel.as_deref() == Some("downloads") {
+                            st.open_overlay("downloads");
+                        }
                     }
                     UserEvent::AdBlocked => {
                         st.blocked_count += 1;

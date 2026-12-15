@@ -1,13 +1,18 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 #[cfg(target_os = "windows")]
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "windows")]
 use std::mem::size_of;
 #[cfg(target_os = "windows")]
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_3};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+};
 #[cfg(target_os = "windows")]
-use webview2_com::TrySuspendCompletedHandler;
+use webview2_com::{take_pwstr, TrySuspendCompletedHandler, WebResourceRequestedEventHandler};
 #[cfg(target_os = "windows")]
-use windows_core::Interface;
+use windows_core::{Interface, HSTRING, PWSTR};
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 #[cfg(target_os = "windows")]
@@ -197,4 +202,62 @@ pub fn reload_webview(webview: &wry::WebView) {
 #[cfg(not(target_os = "windows"))]
 pub fn reload_webview(webview: &wry::WebView) {
     let _ = webview.evaluate_script("location.reload()");
+}
+
+#[cfg(target_os = "windows")]
+pub fn install_ad_blocker<F>(webview: &wry::WebView, enabled: Arc<AtomicBool>, on_blocked: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    let Some(core) = core_webview2(webview) else {
+        return;
+    };
+    let Ok(core_wv2) = core.cast::<ICoreWebView2_2>() else {
+        return;
+    };
+    let Ok(env) = (unsafe { core_wv2.Environment() }) else {
+        return;
+    };
+
+    unsafe {
+        let filter = HSTRING::from("*");
+        let _ = core.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+
+        let mut token: i64 = 0;
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            if !enabled.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let Some(args) = args else {
+                return Ok(());
+            };
+            unsafe {
+                let request = args.Request()?;
+                let uri = {
+                    let mut uri_pwstr = PWSTR::null();
+                    request.Uri(&mut uri_pwstr)?;
+                    take_pwstr(uri_pwstr)
+                };
+                if crate::storage::is_blocked_ad_url(&uri) {
+                    let reason = HSTRING::from("No Content");
+                    let headers = HSTRING::from("Content-Type: text/plain\r\n");
+                    if let Ok(response) =
+                        env.CreateWebResourceResponse(None, 204, &reason, &headers)
+                    {
+                        let _ = args.SetResponse(&response);
+                        on_blocked();
+                    }
+                }
+            }
+            Ok(())
+        }));
+        let _ = core.add_WebResourceRequested(&handler, &mut token);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn install_ad_blocker<F>(_webview: &wry::WebView, _enabled: Arc<AtomicBool>, _on_blocked: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
 }
