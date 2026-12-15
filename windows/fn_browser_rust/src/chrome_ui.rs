@@ -16,8 +16,10 @@ pub struct UiTabDto {
 pub struct ChromeShellState {
     pub tabs: Vec<UiTabDto>,
     pub active_tab_id: u64,
+    pub active_title: String,
     pub active_url: String,
     pub is_bookmarked: bool,
+    pub active_bookmark: Option<crate::storage::BookmarkItem>,
     pub is_incognito: bool,
     pub theme: String,
     pub search_engine: String,
@@ -441,7 +443,7 @@ pub fn render_chrome_shell_html() -> String {
   document.getElementById('btnReload').onclick = () => send({ type: 'reload' });
   document.getElementById('btnHome').onclick = () => send({ type: 'home' });
   document.getElementById('btnEngine').onclick = () => send({ type: 'toggleSearchEngine' });
-  document.getElementById('btnBookmark').onclick = () => send({ type: 'toggleBookmark' });
+  document.getElementById('btnBookmark').onclick = () => send({ type: 'openOverlay', panel: 'bookmark-editor' });
   document.getElementById('btnBoost').onclick = () => send({ type: 'boostRam' });
   document.getElementById('btnAdBlock').onclick = () => send({ type: 'toggleAdBlocker' });
   document.getElementById('btnIncognito').onclick = () => send({ type: 'newTab', incognito: true });
@@ -468,6 +470,7 @@ pub fn render_chrome_shell_html() -> String {
 
     btnEngine.textContent = state.searchEngine === 'duckduckgo' ? 'DuckDuckGo' : 'Google';
     btnBookmark.textContent = state.isBookmarked ? '★' : '☆';
+    btnBookmark.title = state.isBookmarked ? 'Edit Penanda' : 'Simpan Penanda (Ubah Nama)';
     btnBookmark.style.color = state.isBookmarked ? '#eab308' : '';
     btnBoost.textContent = state.boostLabel ? state.boostLabel : '⚡ Boost RAM';
 
@@ -548,6 +551,9 @@ pub fn render_overlay_panel_html(
     let bookmarks_json = serde_json::to_string(&state.bookmarks).unwrap_or_else(|_| "[]".into());
     let history_json = serde_json::to_string(history).unwrap_or_else(|_| "[]".into());
     let settings_json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
+    let active_url_json = serde_json::to_string(&state.active_url).unwrap_or_else(|_| "\"\"".into());
+    let active_title_json = serde_json::to_string(&state.active_title).unwrap_or_else(|_| "\"\"".into());
+    let active_bookmark_json = serde_json::to_string(&state.active_bookmark).unwrap_or_else(|_| "null".into());
 
     format!(
         r##"<!doctype html>
@@ -612,6 +618,14 @@ pub fn render_overlay_panel_html(
     padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
     background: var(--bg); color: var(--text); font-size: 12.5px;
   }}
+  .input {{
+    width: 100%; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 13px; font-family: inherit;
+  }}
+  .input:focus {{ outline: none; border-color: var(--accent); }}
+  .field-label {{ display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }}
+  .field-group {{ margin-bottom: 12px; }}
+  .btn.danger {{ border-color: #f5c2c7; color: #c5221f; }}
   .nav-tabs {{ display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }}
 </style>
 </head>
@@ -640,10 +654,73 @@ pub fn render_overlay_panel_html(
   const BOOKMARKS = {bookmarks_json};
   const HISTORY = {history_json};
   const SETTINGS = {settings_json};
+  const ACTIVE_URL = {active_url_json};
+  const ACTIVE_TITLE = {active_title_json};
+  const ACTIVE_BOOKMARK = {active_bookmark_json};
   const content = document.getElementById('content');
   const title = document.getElementById('panelTitle');
 
-  if (PANEL === 'menu') {{
+  const escapeHtml = (v) => String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  if (PANEL === 'bookmark-editor') {{
+    title.textContent = ACTIVE_BOOKMARK ? 'Edit Penanda Tersimpan' : 'Simpan Penanda — Ubah Nama';
+    const wrap = document.createElement('div');
+    wrap.style.padding = '18px';
+    wrap.innerHTML = `
+      <div class="field-group">
+        <label class="field-label" for="bmNameInput">Nama Penanda</label>
+        <input class="input" id="bmNameInput" type="text" placeholder="Masukkan nama penanda" />
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="bmUrlInput">Alamat URL</label>
+        <input class="input" id="bmUrlInput" type="text" placeholder="https://..." style="font-family:Consolas,monospace" />
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px">
+        <div id="bmDeleteSlot"></div>
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="bmCancelBtn">Batal</button>
+          <button class="btn primary" id="bmSaveBtn">${{ACTIVE_BOOKMARK ? 'Simpan Perubahan' : 'Simpan Penanda'}}</button>
+        </div>
+      </div>
+    `;
+    content.appendChild(wrap);
+
+    const nameInput = document.getElementById('bmNameInput');
+    const urlInput = document.getElementById('bmUrlInput');
+    nameInput.value = ACTIVE_BOOKMARK ? ACTIVE_BOOKMARK.title : (ACTIVE_TITLE || ACTIVE_URL);
+    urlInput.value = ACTIVE_BOOKMARK ? ACTIVE_BOOKMARK.url : ACTIVE_URL;
+    setTimeout(() => {{ nameInput.focus(); nameInput.select(); }}, 20);
+
+    const commitSave = () => {{
+      const u = urlInput.value.trim() || ACTIVE_URL;
+      const t = nameInput.value.trim() || u;
+      send({{
+        type: 'saveBookmark',
+        id: ACTIVE_BOOKMARK ? ACTIVE_BOOKMARK.id : null,
+        title: t,
+        url: u,
+        closeAfter: true
+      }});
+    }};
+
+    nameInput.addEventListener('keydown', (e) => {{ if (e.key === 'Enter') commitSave(); }});
+    urlInput.addEventListener('keydown', (e) => {{ if (e.key === 'Enter') commitSave(); }});
+    document.getElementById('bmSaveBtn').onclick = commitSave;
+    document.getElementById('bmCancelBtn').onclick = () => send({{type:'closeOverlay'}});
+
+    if (ACTIVE_BOOKMARK) {{
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn danger';
+      delBtn.textContent = 'Hapus Penanda';
+      delBtn.onclick = () => send({{type:'deleteBookmark', id: ACTIVE_BOOKMARK.id, closeAfter: true}});
+      document.getElementById('bmDeleteSlot').appendChild(delBtn);
+    }}
+  }} else if (PANEL === 'menu') {{
     title.textContent = 'Menu Chrome · FN Browser (Rust Engine)';
     const items = [
       ['Tab Baru (Google)', 'Ctrl+T', () => send({{type:'newTab', incognito:false}})],
@@ -656,7 +733,7 @@ pub fn render_overlay_panel_html(
     for (const [label, hint, fn] of items) {{
       const b = document.createElement('button');
       b.className = 'row-btn';
-      b.innerHTML = `<span>${{label}}</span><span class="sub">${{hint}}</span>`;
+      b.innerHTML = `<span>${{escapeHtml(label)}}</span><span class="sub">${{escapeHtml(hint)}}</span>`;
       b.onclick = fn;
       content.appendChild(b);
     }}
@@ -665,24 +742,113 @@ pub fn render_overlay_panel_html(
     for (const t of TABS) {{
       const b = document.createElement('button');
       b.className = 'row-btn';
-      b.innerHTML = `<div><strong>${{t.title}}</strong><div class="sub">${{t.url}}</div></div><span class="sub">${{t.isSleeping ? 'Tidur (6 MB)' : 'Aktif'}}</span>`;
+      b.innerHTML = `<div><strong>${{escapeHtml(t.title)}}</strong><div class="sub">${{escapeHtml(t.url)}}</div></div><span class="sub">${{t.isSleeping ? 'Tidur (6 MB)' : 'Aktif'}}</span>`;
       b.onclick = () => send({{type:'selectTab', tabId:t.id}});
       content.appendChild(b);
     }}
   }} else if (PANEL === 'bookmarks') {{
     title.textContent = `Penanda Tersimpan (${{BOOKMARKS.length}})`;
+    const addBar = document.createElement('div');
+    addBar.className = 'row';
+    addBar.style.flexWrap = 'wrap';
+    addBar.innerHTML = `
+      <input class="input" id="newBmTitle" type="text" placeholder="Nama penanda baru" style="flex:1;min-width:160px" />
+      <input class="input" id="newBmUrl" type="text" placeholder="https://..." style="flex:1;min-width:180px;font-family:Consolas,monospace" />
+      <button class="btn primary" id="newBmAddBtn">+ Simpan Penanda</button>
+    `;
+    content.appendChild(addBar);
+    document.getElementById('newBmAddBtn').onclick = () => {{
+      const u = document.getElementById('newBmUrl').value.trim();
+      const t = document.getElementById('newBmTitle').value.trim();
+      if (!u) return;
+      send({{type:'saveBookmark', id: null, title: t || u, url: u, closeAfter: false}});
+    }};
+
     if (BOOKMARKS.length === 0) {{
-      content.innerHTML = '<div class="row"><span class="sub">Belum ada penanda tersimpan.</span></div>';
+      const empty = document.createElement('div');
+      empty.className = 'row';
+      empty.innerHTML = '<span class="sub">Belum ada penanda tersimpan.</span>';
+      content.appendChild(empty);
     }} else {{
       for (const bm of BOOKMARKS) {{
         const r = document.createElement('div');
         r.className = 'row';
-        r.innerHTML = `<div style="min-width:0;flex:1;cursor:pointer" onclick='send({{type:"navigate",input:${{JSON.stringify(bm.url)}}}})'><strong>${{bm.title}}</strong><div class="sub">${{bm.url}}</div></div>`;
-        const del = document.createElement('button');
-        del.className = 'btn';
-        del.textContent = 'Hapus';
-        del.onclick = () => send({{type:'deleteBookmark', id:bm.id}});
-        r.appendChild(del);
+
+        const renderReadMode = () => {{
+          r.innerHTML = '';
+          r.style.flexDirection = 'row';
+          r.style.alignItems = 'center';
+          const info = document.createElement('div');
+          info.style.cssText = 'min-width:0;flex:1;cursor:pointer';
+          info.innerHTML = `<strong>${{escapeHtml(bm.title)}}</strong><div class="sub">${{escapeHtml(bm.url)}}</div>`;
+          info.onclick = () => send({{type:'navigate', input: bm.url}});
+
+          const actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0';
+
+          const editBtn = document.createElement('button');
+          editBtn.className = 'btn';
+          editBtn.textContent = 'Edit';
+          editBtn.onclick = () => renderEditMode();
+
+          const delBtn = document.createElement('button');
+          delBtn.className = 'btn danger';
+          delBtn.textContent = 'Hapus';
+          delBtn.onclick = () => send({{type:'deleteBookmark', id: bm.id, closeAfter: false}});
+
+          actions.appendChild(editBtn);
+          actions.appendChild(delBtn);
+          r.appendChild(info);
+          r.appendChild(actions);
+        }};
+
+        const renderEditMode = () => {{
+          r.innerHTML = '';
+          r.style.flexDirection = 'column';
+          r.style.alignItems = 'stretch';
+          const fields = document.createElement('div');
+          fields.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;width:100%';
+
+          const tIn = document.createElement('input');
+          tIn.className = 'input';
+          tIn.style.cssText = 'flex:1;min-width:160px';
+          tIn.value = bm.title;
+          tIn.placeholder = 'Nama penanda';
+
+          const uIn = document.createElement('input');
+          uIn.className = 'input';
+          uIn.style.cssText = 'flex:1;min-width:180px;font-family:Consolas,monospace';
+          uIn.value = bm.url;
+          uIn.placeholder = 'https://...';
+
+          fields.appendChild(tIn);
+          fields.appendChild(uIn);
+
+          const btns = document.createElement('div');
+          btns.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:8px';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.className = 'btn';
+          cancelBtn.textContent = 'Batal';
+          cancelBtn.onclick = () => renderReadMode();
+
+          const saveBtn = document.createElement('button');
+          saveBtn.className = 'btn primary';
+          saveBtn.textContent = 'Simpan';
+          saveBtn.onclick = () => {{
+            const nu = uIn.value.trim() || bm.url;
+            const nt = tIn.value.trim() || nu;
+            send({{type:'saveBookmark', id: bm.id, title: nt, url: nu, closeAfter: false}});
+          }};
+
+          btns.appendChild(cancelBtn);
+          btns.appendChild(saveBtn);
+          r.appendChild(fields);
+          r.appendChild(btns);
+          setTimeout(() => {{ tIn.focus(); tIn.select(); }}, 15);
+        }};
+
+        renderReadMode();
         content.appendChild(r);
       }}
     }}
@@ -751,6 +917,9 @@ pub fn render_overlay_panel_html(
         tabs_json = tabs_json,
         bookmarks_json = bookmarks_json,
         history_json = history_json,
-        settings_json = settings_json
+        settings_json = settings_json,
+        active_url_json = active_url_json,
+        active_title_json = active_title_json,
+        active_bookmark_json = active_bookmark_json
     )
 }

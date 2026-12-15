@@ -9,6 +9,7 @@ import {
   createInitialTabs,
   createTabFromEntry,
   duplicateTab,
+  findBookmarkByUrl,
   getYouTubeMetrics,
   goBackTab,
   goForwardTab,
@@ -16,8 +17,9 @@ import {
   navigateTab,
   recordHistory,
   resolveOmniboxInput,
-  toggleBookmarkItem,
   togglePinTab,
+  updateBookmarkItem,
+  upsertBookmarkItem,
   type BookmarkItem,
   type BrowserSettings,
   type BrowserTab,
@@ -202,10 +204,12 @@ export default function App() {
     [settings, ytState]
   );
 
-  const isBookmarked = useMemo(
-    () => bookmarks.some((b) => b.url === activeTab.url),
+  const activeBookmark = useMemo(
+    () => findBookmarkByUrl(bookmarks, activeTab.url),
     [bookmarks, activeTab.url]
   );
+
+  const isBookmarked = Boolean(activeBookmark);
 
   const handleUpdateSettings = useCallback((patch: Partial<BrowserSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -356,24 +360,32 @@ export default function App() {
     window.setTimeout(() => setBoostFeedback(null), 2400);
   }, [activeTab.id, settings, tabs, ytState]);
 
-  const handleToggleBookmark = useCallback(() => {
-    setBookmarks((prev) =>
-      toggleBookmarkItem(prev, activeTab.url, activeTab.title)
-    );
-  }, [activeTab.title, activeTab.url]);
+  const handleSaveBookmark = useCallback(
+    (input: { id?: string; title: string; url: string; folder?: string }) => {
+      setBookmarks((prev) => upsertBookmarkItem(prev, input));
+    },
+    []
+  );
 
-  const handleAddBookmark = useCallback((title: string, url: string) => {
-    setBookmarks((prev) => [
-      {
-        id: `bm-${Date.now()}`,
-        title,
-        url,
-        folder: 'Tersimpan',
-        createdAt: Date.now(),
-      },
-      ...prev,
-    ]);
+  const handleEditBookmark = useCallback(
+    (id: string, patch: { title: string; url: string; folder: string }) => {
+      setBookmarks((prev) => updateBookmarkItem(prev, id, patch));
+    },
+    []
+  );
+
+  const handleDeleteBookmark = useCallback((id: string) => {
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
   }, []);
+
+  const handleAddBookmark = useCallback(
+    (title: string, url: string, folder?: string) => {
+      setBookmarks((prev) =>
+        upsertBookmarkItem(prev, { title, url, folder: folder ?? 'Tersimpan' })
+      );
+    },
+    []
+  );
 
   const handleToggleDownloadPause = useCallback((id: string) => {
     setDownloads((prev) =>
@@ -460,6 +472,7 @@ export default function App() {
           settings={settings}
           telemetry={telemetry}
           isBookmarked={isBookmarked}
+          activeBookmark={activeBookmark}
           isIncognito={isIncognito}
           downloads={downloads}
           downloadsOpen={downloadsOpen}
@@ -475,7 +488,8 @@ export default function App() {
               searchEngine: settings.searchEngine === 'google' ? 'duckduckgo' : 'google',
             })
           }
-          onToggleBookmark={handleToggleBookmark}
+          onSaveBookmark={handleSaveBookmark}
+          onDeleteBookmark={handleDeleteBookmark}
           onBoostRam={handleBoostRam}
           onToggleAdBlocker={() =>
             handleUpdateSettings({ adBlockerEnabled: !settings.adBlockerEnabled })
@@ -564,9 +578,8 @@ export default function App() {
             isIncognito={isIncognito}
             onNavigate={handleNavigate}
             onAddBookmark={handleAddBookmark}
-            onDeleteBookmark={(id) =>
-              setBookmarks((prev) => prev.filter((b) => b.id !== id))
-            }
+            onEditBookmark={handleEditBookmark}
+            onDeleteBookmark={handleDeleteBookmark}
             onDeleteHistoryItem={(id) =>
               setHistory((prev) => prev.filter((h) => h.id !== id))
             }

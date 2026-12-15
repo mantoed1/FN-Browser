@@ -759,24 +759,101 @@ export function recordHistory(
   return [newItem, ...history].slice(0, 120);
 }
 
+export function normalizeBookmarkUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+export function findBookmarkByUrl(
+  bookmarks: BookmarkItem[],
+  url: string
+): BookmarkItem | undefined {
+  const key = normalizeBookmarkUrl(url);
+  if (!key) return undefined;
+  return bookmarks.find((b) => normalizeBookmarkUrl(b.url) === key);
+}
+
+export function upsertBookmarkItem(
+  bookmarks: BookmarkItem[],
+  input: { id?: string; title: string; url: string; folder?: string },
+  now = Date.now()
+): BookmarkItem[] {
+  const cleanUrl = input.url.trim();
+  if (!cleanUrl) return bookmarks;
+  const cleanTitle = input.title.trim() || cleanUrl;
+  const cleanFolder = input.folder?.trim() || 'Tersimpan';
+
+  if (input.id) {
+    const exists = bookmarks.some((b) => b.id === input.id);
+    if (exists) {
+      return bookmarks.map((b) =>
+        b.id === input.id
+          ? {
+              ...b,
+              title: cleanTitle,
+              url: cleanUrl,
+              folder: input.folder?.trim() || b.folder,
+            }
+          : b
+      );
+    }
+  }
+
+  const existingByUrl = findBookmarkByUrl(bookmarks, cleanUrl);
+  if (existingByUrl) {
+    return bookmarks.map((b) =>
+      b.id === existingByUrl.id
+        ? {
+            ...b,
+            title: cleanTitle,
+            url: cleanUrl,
+            folder: input.folder?.trim() || b.folder,
+          }
+        : b
+    );
+  }
+
+  const added: BookmarkItem = {
+    id: `bm-${now}-${Math.random().toString(36).slice(2, 6)}`,
+    title: cleanTitle,
+    url: cleanUrl,
+    folder: cleanFolder,
+    createdAt: now,
+  };
+  return [added, ...bookmarks];
+}
+
+export function updateBookmarkItem(
+  bookmarks: BookmarkItem[],
+  id: string,
+  patch: { title?: string; url?: string; folder?: string }
+): BookmarkItem[] {
+  return bookmarks.map((b) => {
+    if (b.id !== id) return b;
+    const nextUrl = patch.url !== undefined ? patch.url.trim() || b.url : b.url;
+    const nextTitle =
+      patch.title !== undefined ? patch.title.trim() || nextUrl : b.title;
+    const nextFolder =
+      patch.folder !== undefined ? patch.folder.trim() || b.folder : b.folder;
+    return {
+      ...b,
+      title: nextTitle,
+      url: nextUrl,
+      folder: nextFolder,
+    };
+  });
+}
+
 export function toggleBookmarkItem(
   bookmarks: BookmarkItem[],
   url: string,
   title: string,
   now = Date.now()
 ): BookmarkItem[] {
-  const existing = bookmarks.find((b) => b.url === url);
+  const existing = findBookmarkByUrl(bookmarks, url);
   if (existing) {
-    return bookmarks.filter((b) => b.url !== url);
+    return bookmarks.filter((b) => b.id !== existing.id);
   }
-  const added: BookmarkItem = {
-    id: `bm-${now}-${Math.random().toString(36).slice(2, 6)}`,
-    title,
-    url,
-    folder: 'Tersimpan',
-    createdAt: now,
-  };
-  return [added, ...bookmarks];
+  return upsertBookmarkItem(bookmarks, { title, url }, now);
 }
 
 export function calculateBudgetScenario(params: {

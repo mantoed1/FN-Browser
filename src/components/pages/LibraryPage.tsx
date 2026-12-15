@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Bookmark, Clock, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
+import { Bookmark, Check, Clock, ExternalLink, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { BookmarkItem, HistoryEntry } from '../../engine/browserModel';
 
 interface LibraryPageProps {
@@ -8,7 +8,11 @@ interface LibraryPageProps {
   history: HistoryEntry[];
   isIncognito: boolean;
   onNavigate: (url: string) => void;
-  onAddBookmark: (title: string, url: string) => void;
+  onAddBookmark: (title: string, url: string, folder?: string) => void;
+  onEditBookmark: (
+    id: string,
+    patch: { title: string; url: string; folder: string }
+  ) => void;
   onDeleteBookmark: (id: string) => void;
   onDeleteHistoryItem: (id: string) => void;
   onClearHistory: () => void;
@@ -22,6 +26,7 @@ export function LibraryPage({
   isIncognito,
   onNavigate,
   onAddBookmark,
+  onEditBookmark,
   onDeleteBookmark,
   onDeleteHistoryItem,
   onClearHistory,
@@ -31,6 +36,10 @@ export function LibraryPage({
   const [newTitle, setNewTitle] = useState('');
   const [newUrl, setNewUrl] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editUrl, setEditUrl] = useState('');
+  const [editFolder, setEditFolder] = useState('');
 
   const normalizedSearch = search.trim().toLowerCase();
 
@@ -193,35 +202,117 @@ export function LibraryPage({
               </p>
             </div>
           ) : (
-            filteredBookmarks.map((bm) => (
-              <div
-                key={bm.id}
-                className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(bm.url)}
-                    className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400 text-left"
+            filteredBookmarks.map((bm) => {
+              const isEditing = editingId === bm.id;
+              if (isEditing) {
+                return (
+                  <div
+                    key={bm.id}
+                    className="px-4 py-3 bg-slate-50 dark:bg-slate-800/40 space-y-2.5"
                   >
-                    <span className="truncate">{bm.title}</span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                  </button>
-                  <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
-                    {bm.folder} · {bm.url}
-                  </p>
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        aria-label="Edit nama penanda"
+                        placeholder="Nama penanda"
+                        className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
+                      />
+                      <input
+                        type="text"
+                        value={editFolder}
+                        onChange={(e) => setEditFolder(e.target.value)}
+                        aria-label="Edit folder penanda"
+                        placeholder="Folder"
+                        className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
+                      />
+                      <input
+                        type="text"
+                        value={editUrl}
+                        onChange={(e) => setEditUrl(e.target.value)}
+                        aria-label="Edit URL penanda"
+                        placeholder="https://..."
+                        className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Batal</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!editTitle.trim() || !editUrl.trim()) return;
+                          onEditBookmark(bm.id, {
+                            title: editTitle.trim(),
+                            url: editUrl.trim(),
+                            folder: editFolder.trim() || 'Tersimpan',
+                          });
+                          setEditingId(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-sky-600 hover:bg-sky-700 text-xs font-semibold text-white"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Simpan Perubahan</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
 
-                <button
-                  type="button"
-                  onClick={() => onDeleteBookmark(bm.id)}
-                  aria-label={`Hapus penanda ${bm.title}`}
-                  className="p-2 rounded text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              return (
+                <div
+                  key={bm.id}
+                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))
+                  <div className="min-w-0 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(bm.url)}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400 text-left"
+                    >
+                      <span className="truncate">{bm.title}</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                    </button>
+                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                      {bm.folder} · {bm.url}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(bm.id);
+                        setEditTitle(bm.title);
+                        setEditFolder(bm.folder);
+                        setEditUrl(bm.url);
+                      }}
+                      aria-label={`Edit penanda ${bm.title}`}
+                      title="Edit penanda"
+                      className="p-2 rounded text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBookmark(bm.id)}
+                      aria-label={`Hapus penanda ${bm.title}`}
+                      title="Hapus penanda"
+                      className="p-2 rounded text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
           )
         ) : filteredHistory.length === 0 ? (
           <div className="px-6 py-10 text-center space-y-2">

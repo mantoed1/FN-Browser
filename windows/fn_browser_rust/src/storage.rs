@@ -173,11 +173,65 @@ impl Storage {
         items
     }
 
-    pub fn is_bookmarked(&self, url: &str) -> bool {
+    pub fn find_bookmark_by_url(&self, url: &str) -> Option<BookmarkItem> {
         let normalized = normalize_url_key(url);
+        if normalized.is_empty() {
+            return None;
+        }
         self.list_bookmarks()
             .into_iter()
-            .any(|b| normalize_url_key(&b.url) == normalized)
+            .find(|b| normalize_url_key(&b.url) == normalized)
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.find_bookmark_by_url(url).is_some()
+    }
+
+    pub fn save_bookmark(&self, id: Option<i64>, title: &str, url: &str) -> Option<BookmarkItem> {
+        let trimmed_url = url.trim();
+        if trimmed_url.is_empty() {
+            return None;
+        }
+        let clean_title = if title.trim().is_empty() {
+            trimmed_url
+        } else {
+            title.trim()
+        };
+
+        if let Some(target_id) = id {
+            let normalized = normalize_url_key(trimmed_url);
+            if let Some(conflict) = self
+                .list_bookmarks()
+                .into_iter()
+                .find(|b| b.id != target_id && normalize_url_key(&b.url) == normalized)
+            {
+                let _ = self
+                    .conn
+                    .execute("DELETE FROM bookmarks WHERE id = ?1", params![conflict.id]);
+            }
+            let _ = self.conn.execute(
+                "UPDATE bookmarks SET title = ?1, url = ?2 WHERE id = ?3",
+                params![clean_title, trimmed_url, target_id],
+            );
+            return self.list_bookmarks().into_iter().find(|b| b.id == target_id);
+        }
+
+        if let Some(existing) = self.find_bookmark_by_url(trimmed_url) {
+            let _ = self.conn.execute(
+                "UPDATE bookmarks SET title = ?1 WHERE id = ?2",
+                params![clean_title, existing.id],
+            );
+            return self
+                .list_bookmarks()
+                .into_iter()
+                .find(|b| b.id == existing.id);
+        }
+
+        let _ = self.conn.execute(
+            "INSERT INTO bookmarks (title, url, created_at) VALUES (?1, ?2, ?3)",
+            params![clean_title, trimmed_url, unix_now()],
+        );
+        self.find_bookmark_by_url(trimmed_url)
     }
 
     pub fn toggle_bookmark(&self, title: &str, url: &str) -> bool {
@@ -197,15 +251,7 @@ impl Storage {
             }
             false
         } else {
-            let clean_title = if title.trim().is_empty() {
-                trimmed_url
-            } else {
-                title.trim()
-            };
-            let _ = self.conn.execute(
-                "INSERT OR REPLACE INTO bookmarks (title, url, created_at) VALUES (?1, ?2, ?3)",
-                params![clean_title, trimmed_url, unix_now()],
-            );
+            self.save_bookmark(None, title, trimmed_url);
             true
         }
     }
@@ -551,5 +597,26 @@ mod tests {
 
         storage.clear_history();
         assert!(storage.list_history(20).is_empty());
+    }
+
+    #[test]
+    fn bookmarks_can_be_saved_with_custom_name_and_edited() {
+        let storage = Storage::open_in_memory().expect("open sqlite in memory");
+        let saved = storage
+            .save_bookmark(None, "Dokumentasi Rust Favorit", "https://doc.rust-lang.org/")
+            .expect("bookmark saved");
+        assert_eq!(saved.title, "Dokumentasi Rust Favorit");
+        assert_eq!(saved.url, "https://doc.rust-lang.org/");
+
+        let updated = storage
+            .save_bookmark(
+                Some(saved.id),
+                "Panduan Rust Cepat",
+                "https://doc.rust-lang.org/book/",
+            )
+            .expect("bookmark updated");
+        assert_eq!(updated.id, saved.id);
+        assert_eq!(updated.title, "Panduan Rust Cepat");
+        assert_eq!(updated.url, "https://doc.rust-lang.org/book/");
     }
 }

@@ -10,12 +10,15 @@ import {
   createInitialTabs,
   createTabFromEntry,
   extractYouTubeVideoId,
+  findBookmarkByUrl,
   hibernateInactiveTabs,
   navigateTab,
   recordHistory,
   resolveOmniboxInput,
   toggleBookmarkItem,
   togglePinTab,
+  updateBookmarkItem,
+  upsertBookmarkItem,
   type YouTubeSimState,
 } from './browserModel';
 
@@ -181,8 +184,26 @@ test('tab navigation, pinning, closing, and bookmark toggling work deterministic
 
   const addedBm = toggleBookmarkItem(INITIAL_BOOKMARKS, 'https://contoh.id', 'Contoh');
   assert.equal(addedBm.length, INITIAL_BOOKMARKS.length + 1);
-  const removedBm = toggleBookmarkItem(addedBm, 'https://contoh.id', 'Contoh');
+  const removedBm = toggleBookmarkItem(addedBm, 'https://contoh.id/', 'Contoh');
   assert.equal(removedBm.length, INITIAL_BOOKMARKS.length);
+
+  const customSaved = upsertBookmarkItem(
+    INITIAL_BOOKMARKS,
+    { title: 'Portal Riset Favorit', url: 'https://riset.id', folder: 'Kerja' },
+    5000
+  );
+  const savedItem = findBookmarkByUrl(customSaved, 'https://riset.id/');
+  assert.ok(savedItem);
+  assert.equal(savedItem.title, 'Portal Riset Favorit');
+  assert.equal(savedItem.folder, 'Kerja');
+
+  const renamed = updateBookmarkItem(customSaved, savedItem.id, {
+    title: 'Portal Riset Utama',
+    url: 'https://riset.id/baru',
+  });
+  const editedItem = renamed.find((b) => b.id === savedItem.id);
+  assert.equal(editedItem?.title, 'Portal Riset Utama');
+  assert.equal(editedItem?.url, 'https://riset.id/baru');
 });
 
 test('budget scenario calculator reflects sleep and ad-blocker savings accurately', () => {

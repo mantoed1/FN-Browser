@@ -59,7 +59,20 @@ enum ShellCommand {
     ToggleTheme,
     OpenOverlay { panel: String },
     CloseOverlay,
-    DeleteBookmark { id: i64 },
+    #[serde(rename_all = "camelCase")]
+    SaveBookmark {
+        id: Option<i64>,
+        title: String,
+        url: String,
+        #[serde(default)]
+        close_after: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteBookmark {
+        id: i64,
+        #[serde(default)]
+        close_after: bool,
+    },
     DeleteHistory { id: i64 },
     ClearHistory,
     UpdateSettings { patch: serde_json::Value },
@@ -143,9 +156,11 @@ impl AppState {
 
     fn build_shell_state(&self) -> ChromeShellState {
         let active_tab = self.tabs.iter().find(|t| t.id == self.active_tab_id);
+        let active_title = active_tab.map(|t| t.title.clone()).unwrap_or_default();
         let active_url = active_tab.map(|t| t.url.clone()).unwrap_or_default();
         let is_incognito = active_tab.map(|t| t.is_incognito).unwrap_or(false);
-        let is_bookmarked = self.storage.is_bookmarked(&active_url);
+        let active_bookmark = self.storage.find_bookmark_by_url(&active_url);
+        let is_bookmarked = active_bookmark.is_some();
 
         ChromeShellState {
             tabs: self
@@ -161,8 +176,10 @@ impl AppState {
                 })
                 .collect(),
             active_tab_id: self.active_tab_id,
+            active_title,
             active_url,
             is_bookmarked,
+            active_bookmark,
             is_incognito,
             theme: self.settings.theme.clone(),
             search_engine: self.settings.search_engine.clone(),
@@ -436,10 +453,28 @@ impl AppState {
                 }
             }
             ShellCommand::CloseOverlay => self.close_overlay(),
-            ShellCommand::DeleteBookmark { id } => {
+            ShellCommand::SaveBookmark {
+                id,
+                title,
+                url,
+                close_after,
+            } => {
+                self.storage.save_bookmark(id, &title, &url);
+                self.push_shell_state();
+                if close_after {
+                    self.close_overlay();
+                } else {
+                    self.open_overlay("bookmarks");
+                }
+            }
+            ShellCommand::DeleteBookmark { id, close_after } => {
                 self.storage.delete_bookmark(id);
                 self.push_shell_state();
-                self.open_overlay("bookmarks");
+                if close_after {
+                    self.close_overlay();
+                } else {
+                    self.open_overlay("bookmarks");
+                }
             }
             ShellCommand::DeleteHistory { id } => {
                 self.storage.delete_history(id);

@@ -11,6 +11,7 @@ import {
   Lock,
   Moon,
   MoreVertical,
+  Pencil,
   Plus,
   RotateCw,
   Shield,
@@ -18,9 +19,12 @@ import {
   SlidersHorizontal,
   Star,
   Sun,
+  Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
+  BookmarkItem,
   BrowserSettings,
   BrowserTab,
   DownloadItem,
@@ -32,6 +36,7 @@ interface NavToolbarProps {
   settings: BrowserSettings;
   telemetry: TelemetrySummary;
   isBookmarked: boolean;
+  activeBookmark?: BookmarkItem;
   isIncognito: boolean;
   downloads: DownloadItem[];
   downloadsOpen: boolean;
@@ -43,7 +48,13 @@ interface NavToolbarProps {
   onNewTab: () => void;
   onNavigateOmnibox: (value: string) => void;
   onToggleSearchEngine: () => void;
-  onToggleBookmark: () => void;
+  onSaveBookmark: (input: {
+    id?: string;
+    title: string;
+    url: string;
+    folder?: string;
+  }) => void;
+  onDeleteBookmark: (id: string) => void;
   onBoostRam: () => void;
   onToggleAdBlocker: () => void;
   onToggleDownloads: () => void;
@@ -57,6 +68,7 @@ export function NavToolbar({
   settings,
   telemetry,
   isBookmarked,
+  activeBookmark,
   isIncognito,
   downloads,
   downloadsOpen,
@@ -68,7 +80,8 @@ export function NavToolbar({
   onNewTab,
   onNavigateOmnibox,
   onToggleSearchEngine,
-  onToggleBookmark,
+  onSaveBookmark,
+  onDeleteBookmark,
   onBoostRam,
   onToggleAdBlocker,
   onToggleDownloads,
@@ -78,11 +91,36 @@ export function NavToolbar({
 }: NavToolbarProps) {
   const [omniboxValue, setOmniboxValue] = useState(activeTab.url);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [bookmarkPopoverOpen, setBookmarkPopoverOpen] = useState(false);
+  const [bmTitleDraft, setBmTitleDraft] = useState('');
+  const [bmFolderDraft, setBmFolderDraft] = useState('Tersimpan');
+  const [bmUrlDraft, setBmUrlDraft] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
+  const bookmarkRef = useRef<HTMLDivElement>(null);
+  const bmTitleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setOmniboxValue(activeTab.url);
+    setBookmarkPopoverOpen(false);
   }, [activeTab.id, activeTab.url]);
+
+  useEffect(() => {
+    if (!bookmarkPopoverOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (bookmarkRef.current && !bookmarkRef.current.contains(e.target as Node)) {
+        setBookmarkPopoverOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBookmarkPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [bookmarkPopoverOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -102,6 +140,32 @@ export function NavToolbar({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     onNavigateOmnibox(omniboxValue);
+  };
+
+  const handleOpenBookmarkEditor = () => {
+    if (bookmarkPopoverOpen) {
+      setBookmarkPopoverOpen(false);
+      return;
+    }
+    setBmTitleDraft(activeBookmark?.title ?? activeTab.title ?? activeTab.url);
+    setBmFolderDraft(activeBookmark?.folder ?? 'Tersimpan');
+    setBmUrlDraft(activeBookmark?.url ?? activeTab.url);
+    setBookmarkPopoverOpen(true);
+    window.setTimeout(() => {
+      bmTitleInputRef.current?.focus();
+      bmTitleInputRef.current?.select();
+    }, 10);
+  };
+
+  const handleCommitBookmark = () => {
+    const cleanUrl = bmUrlDraft.trim() || activeTab.url;
+    onSaveBookmark({
+      id: activeBookmark?.id,
+      title: bmTitleDraft.trim() || cleanUrl,
+      url: cleanUrl,
+      folder: bmFolderDraft.trim() || 'Tersimpan',
+    });
+    setBookmarkPopoverOpen(false);
   };
 
   const ramStatusTone =
@@ -192,17 +256,141 @@ export function NavToolbar({
           {settings.searchEngine === 'google' ? 'Google' : 'DuckDuckGo'}
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleBookmark}
-          aria-label={isBookmarked ? 'Hapus halaman ini dari penanda' : 'Simpan halaman ini ke penanda'}
-          title={isBookmarked ? 'Hapus Penanda' : 'Simpan Penanda'}
-          className={`p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0 transition-colors ${
-            isBookmarked ? 'text-amber-500' : 'text-[#444746] dark:text-[#9aa0a6] hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Star className="w-4 h-4" fill={isBookmarked ? 'currentColor' : 'none'} />
-        </button>
+        <div className="relative shrink-0" ref={bookmarkRef}>
+          <button
+            type="button"
+            onClick={handleOpenBookmarkEditor}
+            aria-expanded={bookmarkPopoverOpen}
+            aria-label={
+              isBookmarked
+                ? 'Edit penanda halaman ini'
+                : 'Simpan halaman ini ke penanda (ubah nama)'
+            }
+            title={isBookmarked ? 'Edit Penanda' : 'Simpan Penanda'}
+            className={`p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0 transition-colors ${
+              isBookmarked
+                ? 'text-amber-500'
+                : 'text-[#444746] dark:text-[#9aa0a6] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {isBookmarked ? (
+              <Star className="w-4 h-4" fill="currentColor" />
+            ) : (
+              <Star className="w-4 h-4" fill="none" />
+            )}
+          </button>
+
+          {bookmarkPopoverOpen && (
+            <div
+              role="dialog"
+              aria-label={isBookmarked ? 'Edit penanda' : 'Tambahkan penanda'}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleCommitBookmark();
+                }
+              }}
+              className="absolute right-0 top-9 z-50 w-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#292a2d] p-4 shadow-xl text-xs text-[#1f1f1f] dark:text-[#e8eaed] space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                  {isBookmarked ? (
+                    <Pencil className="w-3.5 h-3.5 text-[#0b57d0] dark:text-[#8ab4f8]" />
+                  ) : (
+                    <Star className="w-3.5 h-3.5 text-amber-500" />
+                  )}
+                  <span>{isBookmarked ? 'Edit penanda' : 'Tambahkan penanda'}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBookmarkPopoverOpen(false)}
+                  aria-label="Tutup dialog penanda"
+                  className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-slate-500"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Nama penanda
+                  </span>
+                  <input
+                    ref={bmTitleInputRef}
+                    type="text"
+                    value={bmTitleDraft}
+                    onChange={(e) => setBmTitleDraft(e.target.value)}
+                    placeholder="Masukkan nama penanda"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#202124] text-xs text-[#1f1f1f] dark:text-[#e8eaed] focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#8ab4f8]"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Folder
+                  </span>
+                  <input
+                    type="text"
+                    value={bmFolderDraft}
+                    onChange={(e) => setBmFolderDraft(e.target.value)}
+                    placeholder="Tersimpan"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#202124] text-xs text-[#1f1f1f] dark:text-[#e8eaed] focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#8ab4f8]"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Alamat URL
+                  </span>
+                  <input
+                    type="text"
+                    value={bmUrlDraft}
+                    onChange={(e) => setBmUrlDraft(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#202124] text-xs font-mono text-[#1f1f1f] dark:text-[#e8eaed] focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#8ab4f8]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {activeBookmark ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteBookmark(activeBookmark.id);
+                      setBookmarkPopoverOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-red-200 dark:border-red-900/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 font-medium"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBookmarkPopoverOpen(false)}
+                    className="px-3 py-1.5 rounded-full border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700/60 font-medium"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCommitBookmark}
+                    className="px-3.5 py-1.5 rounded-full bg-[#0b57d0] hover:bg-[#0842a0] text-white font-semibold"
+                  >
+                    {isBookmarked ? 'Simpan' : 'Simpan'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </form>
 
       {/* Optimization & Chrome Utility Controls */}
